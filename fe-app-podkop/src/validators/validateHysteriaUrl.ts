@@ -1,5 +1,6 @@
-import { ValidationResult } from './types';
+import type { ValidationResult } from './types';
 import { parseQueryString } from '../helpers/parseQueryString';
+import { parseHostPort } from '../helpers/parseHostPort';
 
 export function validateHysteria2Url(url: string): ValidationResult {
   try {
@@ -30,7 +31,9 @@ export function validateHysteria2Url(url: string): ValidationResult {
         message: _('Invalid HY2 URL: missing credentials/server'),
       };
 
-    const [passwordPart, hostPortPart] = authHostPort.split('@');
+    const atIndex = authHostPort.lastIndexOf('@');
+    const passwordPart = atIndex === -1 ? '' : authHostPort.slice(0, atIndex);
+    const hostPortPart = atIndex === -1 ? '' : authHostPort.slice(atIndex + 1);
 
     if (!passwordPart)
       return { valid: false, message: _('Invalid HY2 URL: missing password') };
@@ -41,16 +44,15 @@ export function validateHysteria2Url(url: string): ValidationResult {
         message: _('Invalid HY2 URL: missing host & port'),
       };
 
-    const [host, port] = hostPortPart.split(':');
+    const parsedHostPort = parseHostPort(hostPortPart);
 
-    if (!host)
+    if (!parsedHostPort || !parsedHostPort.host)
       return { valid: false, message: _('Invalid HY2 URL: missing host') };
 
-    if (!port)
+    if (!parsedHostPort.port)
       return { valid: false, message: _('Invalid HY2 URL: missing port') };
 
-    const cleanedPort = port.replace('/', '');
-    const portEntries = cleanedPort.split(',');
+    const portEntries = parsedHostPort.port.split(',');
 
     const isValidPortNumber = (value: string) => {
       if (!/^\d+$/.test(value)) return false;

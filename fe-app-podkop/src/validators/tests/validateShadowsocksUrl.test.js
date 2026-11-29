@@ -14,6 +14,7 @@ const validUrls = [
     'plain-user',
     'ss://2022-blake3-aes-256-gcm:dmCly/Zh15Ww9+s+GFXiFTIkpw7c/qCISaBrai7WhhY=@127.0.0.1:27214?type=tcp#shadowsocks-plain-user',
   ],
+  ['IPv6 base64 userinfo', 'ss://YWVzLTI1Ni1nY206cGFzcw==@[2001:db8::1]:8388'],
 ];
 
 const invalidUrls = [
@@ -23,6 +24,8 @@ const invalidUrls = [
   ['Invalid port', 'ss://password@127.0.0.1:abc?type=tcp'],
   ['Missing type', 'ss://password@127.0.0.1:443'],
   ['Contains space', 'ss://password@127.0.0.1:443?type=tcp #extra'],
+  ['IPv6 missing port', 'ss://YWVzLTI1Ni1nY206cGFzcw==@[2001:db8::1]'],
+  ['IPv6 invalid port', 'ss://YWVzLTI1Ni1nY206cGFzcw==@[2001:db8::1]:99999'],
 ];
 
 describe('validateShadowsocksUrl', () => {

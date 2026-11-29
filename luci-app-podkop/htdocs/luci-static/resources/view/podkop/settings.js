@@ -40,6 +40,20 @@ function createSettingsContent(section, singBoxFeatures = []) {
   };
 
   o = section.option(
+    form.ListValue,
+    "dns_strategy",
+    _("DNS Strategy"),
+    _(
+      "DNS resolution strategy for sing-box. Default leaves the ordering to sing-box",
+    ),
+  );
+  o.value("default", _("Default (sing-box)"));
+  o.value("prefer_ipv4", _("Prefer IPv4"));
+  o.value("prefer_ipv6", _("Prefer IPv6"));
+  o.default = "default";
+  o.rmempty = false;
+
+  o = section.option(
     form.Value,
     "bootstrap_dns_server",
     _("Bootstrap DNS server"),
@@ -432,7 +446,7 @@ function createSettingsContent(section, singBoxFeatures = []) {
       return true;
     }
 
-    const validation = main.validateIPV4(value);
+    const validation = main.validateIP(value);
 
     if (validation.valid) {
       return true;

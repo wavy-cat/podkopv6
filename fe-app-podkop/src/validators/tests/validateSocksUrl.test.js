@@ -10,6 +10,8 @@ const validUrls = [
   ['socks5 with domain', 'socks5://user:pass@my.proxy.com:1080'],
   ['socks5 with dash in domain', 'socks5://user:pass@fast-proxy.net:8080'],
   ['socks5 with uppercase domain', 'socks5://USER:PASSWORD@Example.COM:1080'],
+  ['socks5 with IPv6 and auth', 'socks5://user:pass@[2001:db8::1]:1080'],
+  ['socks5 with IPv6 loopback', 'socks5://[::1]:1080'],
 ];
 
 const invalidUrls = [
@@ -23,6 +25,8 @@ const invalidUrls = [
   ['missing username when auth provided', 'socks5://:pass@127.0.0.1:1080'],
   ['invalid domain chars', 'socks5://user:pass@exa_mple.com:1080'],
   ['extra symbol', 'socks5:///127.0.0.1:1080'],
+  ['IPv6 missing port', 'socks5://[2001:db8::1]'],
+  ['IPv6 invalid port (too high)', 'socks5://[2001:db8::1]:99999'],
 ];
 
 describe('validateSocksUrl', () => {

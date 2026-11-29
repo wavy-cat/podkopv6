@@ -1,5 +1,6 @@
-import { ValidationResult } from './types';
+import type { ValidationResult } from './types';
 import { parseQueryString } from '../helpers/parseQueryString';
+import { parseHostPort } from '../helpers/parseHostPort';
 
 export function validateVlessUrl(url: string): ValidationResult {
   try {
@@ -27,7 +28,9 @@ export function validateVlessUrl(url: string): ValidationResult {
         message: 'Invalid VLESS URL: missing host and UUID',
       };
 
-    const [userPart, hostPortPart] = userHostPort.split('@');
+    const atIndex = userHostPort.lastIndexOf('@');
+    const userPart = atIndex === -1 ? '' : userHostPort.slice(0, atIndex);
+    const hostPortPart = atIndex === -1 ? '' : userHostPort.slice(atIndex + 1);
 
     if (!userPart)
       return { valid: false, message: 'Invalid VLESS URL: missing UUID' };
@@ -35,16 +38,15 @@ export function validateVlessUrl(url: string): ValidationResult {
     if (!hostPortPart)
       return { valid: false, message: 'Invalid VLESS URL: missing server' };
 
-    const [host, port] = hostPortPart.split(':');
+    const parsedHostPort = parseHostPort(hostPortPart);
 
-    if (!host)
+    if (!parsedHostPort || !parsedHostPort.host)
       return { valid: false, message: 'Invalid VLESS URL: missing hostname' };
 
-    if (!port)
+    if (!parsedHostPort.port)
       return { valid: false, message: 'Invalid VLESS URL: missing port' };
 
-    const cleanedPort = port.replace('/', '');
-    const portNum = Number(cleanedPort);
+    const portNum = Number(parsedHostPort.port);
     if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535)
       return {
         valid: false,

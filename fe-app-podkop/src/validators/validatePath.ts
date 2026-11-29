@@ -1,4 +1,4 @@
-import { ValidationResult } from './types';
+import type { ValidationResult } from './types';
 
 export function validatePath(value: string): ValidationResult {
   if (!value) {

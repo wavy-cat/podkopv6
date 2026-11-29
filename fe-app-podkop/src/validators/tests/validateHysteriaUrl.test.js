@@ -33,6 +33,10 @@ const validUrls = [
     'port range 5000-6000',
     'hysteria2://letmein@example.com:123,5000-6000/?insecure=1&obfs=salamander&obfs-password=gawrgura&pinSHA256=deadbeef&sni=real.example.com',
   ],
+
+  // IPv6
+  ['IPv6 basic', 'hysteria2://pass@[2001:db8::1]:443'],
+  ['IPv6 port list/range', 'hysteria2://pass@[2001:db8::1]:443,8443-8445'],
 ];
 
 const invalidUrls = [
@@ -42,6 +46,7 @@ const invalidUrls = [
   ['Missing port', 'hysteria2://pw@example.com/'],
   ['Non-numeric port', 'hysteria2://pw@example.com:port/'],
   ['Port out of range', 'hysteria2://pw@example.com:99999/'],
+  ['IPv6 port out of range', 'hysteria2://pass@[2001:db8::1]:99999'],
 
   // Obfuscation errors
   ['Unknown obfs type', 'hysteria2://pw@example.com:443/?obfs=weird'],

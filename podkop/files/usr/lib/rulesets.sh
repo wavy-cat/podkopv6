@@ -98,7 +98,7 @@ import_plain_domain_list_to_local_source_ruleset_chunked() {
     fi
 }
 
-# Imports a plain IPv4/CIDR list into a ruleset in chunks, validating entries and appending them as ip_cidr rules
+# Imports a plain IPv4/IPv6/CIDR list into a ruleset in chunks, validating entries and appending them as ip_cidr rules
 import_plain_subnet_list_to_local_source_ruleset_chunked() {
     local plain_list_filepath="$1"
     local ruleset_filepath="$2"
@@ -111,8 +111,8 @@ import_plain_subnet_list_to_local_source_ruleset_chunked() {
 
         [ -z "$line" ] && continue
 
-        if ! is_ipv4 "$line" && ! is_ipv4_cidr "$line"; then
-            log "'$line' is not IPv4 or IPv4 CIDR" "debug"
+        if ! is_ip_or_cidr "$line"; then
+            log "'$line' is not an IP address or CIDR" "debug"
             continue
         fi
 

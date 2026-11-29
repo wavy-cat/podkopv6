@@ -1,4 +1,4 @@
-import { ValidationResult } from './types';
+import type { ValidationResult } from './types';
 import { validateShadowsocksUrl } from './validateShadowsocksUrl';
 import { validateVlessUrl } from './validateVlessUrl';
 import { validateTrojanUrl } from './validateTrojanUrl';

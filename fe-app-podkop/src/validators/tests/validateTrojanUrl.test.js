@@ -93,6 +93,16 @@ const validUrls = [
     'xhttp + none',
     'trojan://VEetltxLtw@127.0.0.1:59072?type=xhttp&path=%2Fxhttppath&host=google.com&mode=auto&security=none#trojan-xhttp',
   ],
+
+  // IPv6
+  [
+    'IPv6 tcp + none',
+    'trojan://pass@[2001:db8::1]:443?type=tcp&security=none#v6',
+  ],
+  [
+    'IPv6 xhttp + none',
+    'trojan://pass@[2001:db8::1]:443?type=xhttp&path=%2Fx&host=google.com&mode=auto&security=none#v6-xhttp',
+  ],
 ];
 
 const invalidUrls = [
@@ -104,6 +114,11 @@ const invalidUrls = [
   [
     'tcp + reality + unexpected spaces',
     'trojan://cME3ZlUrYF@127.0.0.1:43772?type=tcp&security=reality&pbk=DckTwU6p6pTX9QxFXOi6vH4Vzt_RCE1vMCnj2c6hvjw&fp=chrome&sni= google.com&sid=221a80cf94&spx=%2F#trojan-tcp-reality',
+  ],
+  ['IPv6 missing port', 'trojan://pass@[2001:db8::1]?type=tcp&security=tls'],
+  [
+    'IPv6 invalid port',
+    'trojan://pass@[2001:db8::1]:99999?type=tcp&security=tls',
   ],
 ];
 

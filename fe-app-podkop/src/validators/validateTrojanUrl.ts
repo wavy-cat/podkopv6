@@ -1,4 +1,5 @@
-import { ValidationResult } from './types';
+import type { ValidationResult } from './types';
+import { parseHostPort } from '../helpers/parseHostPort';
 
 export function validateTrojanUrl(url: string): ValidationResult {
   try {
@@ -20,7 +21,9 @@ export function validateTrojanUrl(url: string): ValidationResult {
     const [mainPart] = body.split('#');
     const [userHostPort] = mainPart.split('?');
 
-    const [userPart, hostPortPart] = userHostPort.split('@');
+    const atIndex = userHostPort.lastIndexOf('@');
+    const userPart = atIndex === -1 ? '' : userHostPort.slice(0, atIndex);
+    const hostPortPart = atIndex === -1 ? '' : userHostPort.slice(atIndex + 1);
 
     if (!userHostPort)
       return {
@@ -37,15 +40,15 @@ export function validateTrojanUrl(url: string): ValidationResult {
         message: 'Invalid Trojan URL: missing hostname and port',
       };
 
-    const [host, port] = hostPortPart.split(':');
+    const parsedHostPort = parseHostPort(hostPortPart);
 
-    if (!host)
+    if (!parsedHostPort || !parsedHostPort.host)
       return { valid: false, message: 'Invalid Trojan URL: missing hostname' };
 
-    if (!port)
+    if (!parsedHostPort.port)
       return { valid: false, message: 'Invalid Trojan URL: missing port' };
 
-    const portNum = Number(port);
+    const portNum = Number(parsedHostPort.port);
 
     if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535)
       return {

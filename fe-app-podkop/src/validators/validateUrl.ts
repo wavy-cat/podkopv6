@@ -1,4 +1,7 @@
-import { ValidationResult } from './types';
+import type { ValidationResult } from './types';
+import { parseHostPort } from '../helpers/parseHostPort';
+import { validateIP } from './validateIp';
+import { validateDomain } from './validateDomain';
 
 export function validateUrl(
   url: string,
@@ -8,9 +11,9 @@ export function validateUrl(
     return { valid: false, message: _('Invalid URL format') };
   }
 
-  const hasValidProtocol = protocols.some((p) => url.indexOf(p + '//') === 0);
+  const protocol = protocols.find((p) => url.indexOf(p + '//') === 0);
 
-  if (!hasValidProtocol)
+  if (!protocol) {
     return {
       valid: false,
       message:
@@ -18,13 +21,37 @@ export function validateUrl(
         ' ' +
         protocols.join(', '),
     };
+  }
 
-  const regex = new RegExp(
-    `^(?:${protocols.map((p) => p.replace(':', '')).join('|')})://` +
-      `(?:[A-Za-z0-9-]+\\.)+[A-Za-z]{2,}(?::\\d+)?(?:/[^\\s]*)?$`,
-  );
+  if (/\s/.test(url)) {
+    return { valid: false, message: _('Invalid URL format') };
+  }
 
-  if (regex.test(url)) {
+  const authority = url.slice(protocol.length + 2).split(/[/?#]/, 1)[0];
+
+  const parsed = parseHostPort(authority);
+
+  if (!parsed) {
+    return { valid: false, message: _('Invalid URL format') };
+  }
+
+  // URL host syntax requires an IPv6 literal to be enclosed in brackets.
+  if (parsed.host.includes(':') && !authority.startsWith('[')) {
+    return { valid: false, message: _('Invalid URL format') };
+  }
+
+  if (parsed.port) {
+    if (!/^\d+$/.test(parsed.port)) {
+      return { valid: false, message: _('Invalid URL format') };
+    }
+
+    const port = Number(parsed.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      return { valid: false, message: _('Invalid URL format') };
+    }
+  }
+
+  if (validateIP(parsed.host).valid || validateDomain(parsed.host).valid) {
     return { valid: true, message: _('Valid') };
   }
 

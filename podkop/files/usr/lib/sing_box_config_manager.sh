@@ -73,9 +73,9 @@ sing_box_cm_configure_dns() {
 			servers: (.dns.servers // []),
 			rules: (.dns.rules // []),
 			final: $final,
-			strategy: $strategy,
 			independent_cache: $independent_cache
-		}'
+		}
+		+ (if $strategy != "" then { strategy: $strategy } else {} end)'
 
 }
 
@@ -213,24 +213,30 @@ sing_box_cm_add_https_dns_server() {
 #   config: string (JSON), sing-box configuration to modify
 #   tag: string, identifier for the DNS server
 #   inet4_range: string, IPv4 range used for fake IP mapping
+#   inet6_range: string, IPv6 range used for fake IP mapping (optional)
 # Outputs:
 #   Writes updated JSON configuration to stdout
 # Example:
-#   CONFIG=$(sing_box_cm_add_fakeip_dns_server "$CONFIG" "fakeip-server" "198.18.0.0/15")
+#   CONFIG=$(sing_box_cm_add_fakeip_dns_server "$CONFIG" "fakeip-server" "198.18.0.0/15" "2001:2::/48")
 #######################################
 sing_box_cm_add_fakeip_dns_server() {
     local config="$1"
     local tag="$2"
     local inet4_range="$3"
+    local inet6_range="$4"
 
     echo "$config" | jq \
         --arg tag "$tag" \
         --arg inet4_range "$inet4_range" \
-        '.dns.servers += [{
-			type: "fakeip",
-			tag: $tag,
-			inet4_range: $inet4_range,
-		}]'
+        --arg inet6_range "$inet6_range" \
+        '.dns.servers += [(
+			{
+				type: "fakeip",
+				tag: $tag,
+				inet4_range: $inet4_range
+			}
+			+ (if $inet6_range != "" then { inet6_range: $inet6_range } else {} end)
+		)]'
 }
 
 #######################################
@@ -1093,12 +1099,13 @@ sing_box_cm_configure_route() {
 # Arguments:
 #   config: string (JSON), sing-box configuration to modify
 #   tag: string, identifier for the route rule
-#   inbound: string, inbound tag to match
+#   inbound: string or JSON array, inbound tag(s) to match
 #   outbound: string, outbound tag to route matched traffic to
 # Outputs:
 #   Writes updated JSON configuration to stdout
 # Example:
 #   CONFIG=$(sing_box_cm_add_route_rule "$CONFIG" "main-route-rule" "tproxy-in" "main")
+#   CONFIG=$(sing_box_cm_add_route_rule "$CONFIG" "main-route-rule" '["tproxy-in","tproxy-v6-in"]' "main")
 #######################################
 sing_box_cm_add_route_rule() {
     local config="$1"
@@ -1106,10 +1113,12 @@ sing_box_cm_add_route_rule() {
     local inbound="$3"
     local outbound="$4"
 
+    inbound=$(_normalize_arg "$inbound")
+
     echo "$config" | jq \
         --arg service_tag "$SERVICE_TAG" \
         --arg tag "$tag" \
-        --arg inbound "$inbound" \
+        --argjson inbound "$inbound" \
         --arg outbound "$outbound" \
         '.route.rules += [{
             action: "route",
@@ -1198,22 +1207,24 @@ sing_box_cm_patch_route_rule() {
 # Add a reject rule to the route section of a sing-box JSON configuration.
 # Arguments:
 #   config: string (JSON), sing-box configuration to modify
-#   key: string, the key to set for the reject rule
-#   value: string (JSON), value to assign to the key
+#   tag: string, identifier for the reject rule
+#   inbound: string or JSON array, inbound tag(s) to match
 # Outputs:
 #   Writes updated JSON configuration to stdout
 # Example:
-#   CONFIG=$(sing_box_cm_add_reject_route_rule "$CONFIG" "reject-rule-tag")
+#   CONFIG=$(sing_box_cm_add_reject_route_rule "$CONFIG" "reject-rule-tag" '["tproxy-in","tproxy-v6-in"]')
 #######################################
 sing_box_cm_add_reject_route_rule() {
     local config="$1"
     local tag="$2"
     local inbound="$3"
 
+    inbound=$(_normalize_arg "$inbound")
+
     echo "$config" | jq \
         --arg service_tag "$SERVICE_TAG" \
         --arg tag "$tag" \
-        --arg inbound "$inbound" \
+        --argjson inbound "$inbound" \
         '.route.rules += [{
             action: "reject",
             inbound: $inbound,
@@ -1515,7 +1526,8 @@ sing_box_cm_configure_clash_api() {
 
 #######################################
 # Save a sing-box JSON configuration to a file, removing service-specific tags.
-# A DNS route rule left without a condition is not saved: it would match every query.
+# A DNS route rule left without a real condition (only A/AAAA query_type counts as
+# no condition) is not saved: it would match every query.
 # Arguments:
 #   config: string (JSON), sing-box configuration to modify
 #   file_path: string, path to save the configuration file
@@ -1530,7 +1542,7 @@ sing_box_cm_save_config_to_file() {
 
     echo "$config" | jq \
         --arg tag "$SERVICE_TAG" \
-        'del(.dns.rules[]? | select(.action == "route" and del(.action, .server, .rewrite_ttl, .[$tag]) == {})) |
+        'del(.dns.rules[]? | select(.action == "route" and (del(.action, .server, .rewrite_ttl, .query_type, .[$tag]) == {}))) |
         walk(if type == "object" then del(.[$tag]) else . end)' \
         > "$filepath"
 }

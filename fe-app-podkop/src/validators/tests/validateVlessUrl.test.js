@@ -52,6 +52,19 @@ const validUrls = [
     'xhttp + none',
     'vless://c2841505-ec32-4b8d-b6dd-3e19d648c321@127.0.0.1:45507?type=xhttp&encryption=none&path=%2Fxhttppath&host=xhttp&mode=auto&security=none#vless-xhttp',
   ],
+  // IPv6
+  [
+    'tcp + tls + IPv6',
+    'vless://94792286-7bbe-4f33-8b36-18d1bbf70723@[2001:db8::1]:443?type=tcp&encryption=none&security=tls#v6',
+  ],
+  [
+    'xhttp + none + IPv6',
+    'vless://94792286-7bbe-4f33-8b36-18d1bbf70723@[2001:db8::1]:443?type=xhttp&encryption=none&path=%2Fx&host=x&mode=auto&security=none#v6xhttp',
+  ],
+  [
+    'tcp + reality + IPv6',
+    'vless://94792286-7bbe-4f33-8b36-18d1bbf70723@[2001:db8::1]:443?type=tcp&encryption=none&security=reality&pbk=tqhSkeDR6jsqC-BYCnZWBrdL33g705ba8tV5-ZboWTM&fp=chrome&sni=google.com#v6-reality',
+  ],
 ];
 
 const invalidUrls = [
@@ -73,6 +86,18 @@ const invalidUrls = [
   [
     'tcp + reality + unexpected spaces',
     'vless://e95163dc-905e-480a-afe5-20b146288679@127.0.0.1:16399?type=tcp&encryption=none&security=reality&pbk=tqhSkeDR6jsqC-BYCnZWBrdL33g705ba8tV5-ZboWTM&fp=chrome&sni= google.com&sid=f6&spx=%2F#vless-tcp-reality',
+  ],
+  [
+    'IPv6 missing port',
+    'vless://94792286-7bbe-4f33-8b36-18d1bbf70723@[2001:db8::1]?type=tcp&security=tls',
+  ],
+  [
+    'IPv6 invalid port',
+    'vless://94792286-7bbe-4f33-8b36-18d1bbf70723@[2001:db8::1]:99999?type=tcp&security=tls',
+  ],
+  [
+    'IPv6 empty brackets',
+    'vless://94792286-7bbe-4f33-8b36-18d1bbf70723@[]:443?type=tcp&security=tls',
   ],
 ];
 

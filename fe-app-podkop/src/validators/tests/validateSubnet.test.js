@@ -24,6 +24,26 @@ export const invalidSubnets = [
   ['Forbidden 0.0.0.0', '0.0.0.0'],
 ];
 
+export const validIPv6Subnets = [
+  ['Plain IPv6', '2001:db8::1'],
+  ['IPv6 CIDR /32', '2001:db8::/32'],
+  ['IPv6 CIDR /48', '2001:db8::/48'],
+  ['IPv6 CIDR /0', '::/0'],
+  ['IPv6 loopback /128', '::1/128'],
+  ['IPv6 link-local /10', 'fe80::/10'],
+];
+
+export const invalidIPv6Subnets = [
+  ['IPv6 CIDR too high', '2001:db8::1/129'],
+  ['IPv6 CIDR negative', '2001:db8::1/-1'],
+  ['IPv6 CIDR not number', '2001:db8::1/abc'],
+  ['IPv6 empty CIDR', '2001:db8::1/'],
+  ['IPv6 double CIDR', '2001:db8::/32/32'],
+  ['IPv6 invalid address', 'gggg::/32'],
+  ['Triple colon address', ':::'],
+  ['IPv6 double slash', '2001:db8::1//64'],
+];
+
 describe('validateSubnet', () => {
   describe.each(validSubnets)('Valid subnet: %s', (_desc, subnet) => {
     it(`returns {valid:true} for "${subnet}"`, () => {
@@ -38,4 +58,21 @@ describe('validateSubnet', () => {
       expect(res.valid).toBe(false);
     });
   });
+
+  describe.each(validIPv6Subnets)('Valid IPv6 subnet: %s', (_desc, subnet) => {
+    it(`returns {valid:true} for "${subnet}"`, () => {
+      const res = validateSubnet(subnet);
+      expect(res.valid).toBe(true);
+    });
+  });
+
+  describe.each(invalidIPv6Subnets)(
+    'Invalid IPv6 subnet: %s',
+    (_desc, subnet) => {
+      it(`returns {valid:false} for "${subnet}"`, () => {
+        const res = validateSubnet(subnet);
+        expect(res.valid).toBe(false);
+      });
+    },
+  );
 });

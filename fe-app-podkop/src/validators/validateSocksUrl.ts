@@ -1,6 +1,7 @@
-import { ValidationResult } from './types';
+import type { ValidationResult } from './types';
 import { validateDomain } from './validateDomain';
-import { validateIPV4 } from './validateIp';
+import { validateIP } from './validateIp';
+import { parseHostPort } from '../helpers/parseHostPort';
 
 export function validateSocksUrl(url: string): ValidationResult {
   try {
@@ -22,9 +23,10 @@ export function validateSocksUrl(url: string): ValidationResult {
 
     const body = url.replace(/^socks(4|4a|5):\/\//, '');
     const [authAndHost] = body.split('#'); // отбрасываем hash, если есть
-    const [credentials, hostPortPart] = authAndHost.includes('@')
-      ? authAndHost.split('@')
-      : [null, authAndHost];
+    const atIndex = authAndHost.lastIndexOf('@');
+    const credentials = atIndex === -1 ? null : authAndHost.slice(0, atIndex);
+    const hostPortPart =
+      atIndex === -1 ? authAndHost : authAndHost.slice(atIndex + 1);
 
     if (credentials) {
       const [username, _password] = credentials.split(':');
@@ -43,20 +45,21 @@ export function validateSocksUrl(url: string): ValidationResult {
       };
     }
 
-    const [host, port] = hostPortPart.split(':');
+    const parsedHostPort = parseHostPort(hostPortPart);
 
-    if (!host) {
+    if (!parsedHostPort || !parsedHostPort.host) {
       return {
         valid: false,
         message: _('Invalid SOCKS URL: missing hostname or IP'),
       };
     }
 
-    if (!port) {
+    if (!parsedHostPort.port) {
       return { valid: false, message: _('Invalid SOCKS URL: missing port') };
     }
 
-    const portNum = Number(port);
+    const host = parsedHostPort.host;
+    const portNum = Number(parsedHostPort.port);
     if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
       return {
         valid: false,
@@ -64,10 +67,10 @@ export function validateSocksUrl(url: string): ValidationResult {
       };
     }
 
-    const ipv4Result = validateIPV4(host);
+    const ipResult = validateIP(host);
     const domainResult = validateDomain(host);
 
-    if (!ipv4Result.valid && !domainResult.valid) {
+    if (!ipResult.valid && !domainResult.valid) {
       return {
         valid: false,
         message: _('Invalid SOCKS URL: invalid host format'),

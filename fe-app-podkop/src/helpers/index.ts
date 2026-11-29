@@ -9,5 +9,6 @@ export * from './getClashApiUrl';
 export * from './splitProxyString';
 export * from './preserveScrollForPage';
 export * from './parseQueryString';
+export * from './parseHostPort';
 export * from './svgEl';
 export * from './insertIf';

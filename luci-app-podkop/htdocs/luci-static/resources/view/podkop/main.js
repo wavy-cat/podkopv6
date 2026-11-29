@@ -6,12 +6,81 @@
 "require ui";
 
 // src/validators/validateIp.ts
+var IPV4_OCTET = "(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)";
+var IPV4_REGEX = new RegExp(`^(?:${IPV4_OCTET}\\.){3}${IPV4_OCTET}$`);
+var HEX_GROUP_REGEX = /^[0-9a-fA-F]{1,4}$/;
 function validateIPV4(ip) {
-  const ipRegex = /^(?:(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$/;
-  if (ipRegex.test(ip)) {
+  if (IPV4_REGEX.test(ip)) {
     return { valid: true, message: _("Valid") };
   }
   return { valid: false, message: _("Invalid IP address") };
+}
+function countIPv6Groups(part, allowIPv4) {
+  let count = 0;
+  let rest = part;
+  while (rest.length > 0) {
+    const index = rest.indexOf(":");
+    let group;
+    if (index === -1) {
+      group = rest;
+      rest = "";
+    } else {
+      group = rest.slice(0, index);
+      rest = rest.slice(index + 1);
+    }
+    if (!group) return null;
+    const isIPv4Group = group.includes(".");
+    if (allowIPv4 && rest === "" && isIPv4Group) {
+      if (!validateIPV4(group).valid) return null;
+      count += 2;
+    } else {
+      if (!HEX_GROUP_REGEX.test(group)) return null;
+      count += 1;
+    }
+  }
+  return count;
+}
+function validateIPV6(ip) {
+  const invalid = {
+    valid: false,
+    message: _("Invalid IP address")
+  };
+  if (!ip || !ip.includes(":")) return invalid;
+  if (/[[\]%\s]/.test(ip)) return invalid;
+  const firstCompression = ip.indexOf("::");
+  const hasCompression = firstCompression !== -1;
+  if (hasCompression && firstCompression !== ip.lastIndexOf("::")) {
+    return invalid;
+  }
+  let left = ip;
+  let right = "";
+  if (hasCompression) {
+    left = ip.slice(0, firstCompression);
+    right = ip.slice(firstCompression + 2);
+    if (left.endsWith(":") || right.startsWith(":")) return invalid;
+  }
+  let leftGroups = 0;
+  let rightGroups = 0;
+  if (left) {
+    const count = countIPv6Groups(left, !hasCompression);
+    if (count === null) return invalid;
+    leftGroups = count;
+  }
+  if (right) {
+    const count = countIPv6Groups(right, true);
+    if (count === null) return invalid;
+    rightGroups = count;
+  }
+  if (hasCompression) {
+    return leftGroups + rightGroups <= 7 ? { valid: true, message: _("Valid") } : invalid;
+  }
+  return leftGroups + rightGroups === 8 ? { valid: true, message: _("Valid") } : invalid;
+}
+function validateIP(ip) {
+  if (validateIPV4(ip).valid) {
+    return { valid: true, message: _("Valid") };
+  }
+  return validateIPV6(ip);
 }
 
 // src/validators/validateDomain.ts
@@ -35,19 +104,43 @@ function validateDomain(domain, allowDotTLD = false) {
   return { valid: true, message: _("Valid") };
 }
 
+// src/helpers/parseHostPort.ts
+function parseHostPort(hostPort) {
+  if (!hostPort) return null;
+  let rest = hostPort.trim();
+  const schemeIndex = rest.indexOf("://");
+  if (schemeIndex !== -1) rest = rest.slice(schemeIndex + 3);
+  const atIndex = rest.lastIndexOf("@");
+  if (atIndex !== -1) rest = rest.slice(atIndex + 1);
+  const stopIndex = rest.search(/[/?#]/);
+  if (stopIndex !== -1) rest = rest.slice(0, stopIndex);
+  if (!rest || /\s/.test(rest)) return null;
+  if (rest.startsWith("[")) {
+    const closeIndex = rest.indexOf("]");
+    if (closeIndex === -1) return null;
+    const host = rest.slice(1, closeIndex);
+    if (!host) return null;
+    const remainder = rest.slice(closeIndex + 1);
+    if (remainder === "") return { host, port: "" };
+    if (!remainder.startsWith(":")) return null;
+    const port = remainder.slice(1);
+    if (!port) return null;
+    return { host, port };
+  }
+  const colonCount = (rest.match(/:/g) || []).length;
+  if (colonCount === 0) return { host: rest, port: "" };
+  if (colonCount === 1) {
+    const index = rest.indexOf(":");
+    const host = rest.slice(0, index);
+    const port = rest.slice(index + 1);
+    if (!host || !port) return null;
+    return { host, port };
+  }
+  return { host: rest, port: "" };
+}
+
 // src/validators/validateDns.ts
-function validateDNS(value) {
-  if (!value) {
-    return { valid: false, message: _("DNS server address cannot be empty") };
-  }
-  const cleanedValueWithoutPort = value.replace(/:(\d+)(?=\/|$)/, "");
-  const cleanedIpWithoutPath = cleanedValueWithoutPort.split("/")[0];
-  if (validateIPV4(cleanedIpWithoutPath).valid) {
-    return { valid: true, message: _("Valid") };
-  }
-  if (validateDomain(cleanedValueWithoutPort).valid) {
-    return { valid: true, message: _("Valid") };
-  }
+function invalidDns() {
   return {
     valid: false,
     message: _(
@@ -55,22 +148,64 @@ function validateDNS(value) {
     )
   };
 }
+function validateDNS(value) {
+  if (!value) {
+    return { valid: false, message: _("DNS server address cannot be empty") };
+  }
+  const pathIndex = value.indexOf("/");
+  const authority = pathIndex === -1 ? value : value.slice(0, pathIndex);
+  const parsed = parseHostPort(authority);
+  if (!parsed) {
+    return invalidDns();
+  }
+  if (parsed.port) {
+    if (!/^\d+$/.test(parsed.port)) {
+      return invalidDns();
+    }
+    const port = Number(parsed.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      return invalidDns();
+    }
+  }
+  if (validateIP(parsed.host).valid || validateDomain(parsed.host).valid) {
+    return { valid: true, message: _("Valid") };
+  }
+  return invalidDns();
+}
 
 // src/validators/validateUrl.ts
 function validateUrl(url, protocols = ["http:", "https:"]) {
   if (!url.length) {
     return { valid: false, message: _("Invalid URL format") };
   }
-  const hasValidProtocol = protocols.some((p) => url.indexOf(p + "//") === 0);
-  if (!hasValidProtocol)
+  const protocol = protocols.find((p) => url.indexOf(p + "//") === 0);
+  if (!protocol) {
     return {
       valid: false,
       message: _("URL must use one of the following protocols:") + " " + protocols.join(", ")
     };
-  const regex = new RegExp(
-    `^(?:${protocols.map((p) => p.replace(":", "")).join("|")})://(?:[A-Za-z0-9-]+\\.)+[A-Za-z]{2,}(?::\\d+)?(?:/[^\\s]*)?$`
-  );
-  if (regex.test(url)) {
+  }
+  if (/\s/.test(url)) {
+    return { valid: false, message: _("Invalid URL format") };
+  }
+  const authority = url.slice(protocol.length + 2).split(/[/?#]/, 1)[0];
+  const parsed = parseHostPort(authority);
+  if (!parsed) {
+    return { valid: false, message: _("Invalid URL format") };
+  }
+  if (parsed.host.includes(":") && !authority.startsWith("[")) {
+    return { valid: false, message: _("Invalid URL format") };
+  }
+  if (parsed.port) {
+    if (!/^\d+$/.test(parsed.port)) {
+      return { valid: false, message: _("Invalid URL format") };
+    }
+    const port = Number(parsed.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      return { valid: false, message: _("Invalid URL format") };
+    }
+  }
+  if (validateIP(parsed.host).valid || validateDomain(parsed.host).valid) {
     return { valid: true, message: _("Valid") };
   }
   return { valid: false, message: _("Invalid URL format") };
@@ -100,13 +235,46 @@ function validatePath(value) {
 }
 
 // src/validators/validateSubnet.ts
+function invalidFormat() {
+  return {
+    valid: false,
+    message: _("Invalid format. Use X.X.X.X or X.X.X.X/Y")
+  };
+}
 function validateSubnet(value) {
+  if (!value) {
+    return invalidFormat();
+  }
+  if (value.includes(":")) {
+    const parts = value.split("/");
+    if (parts.length > 2) {
+      return invalidFormat();
+    }
+    const [ip2, cidr2] = parts;
+    const ipCheck2 = validateIPV6(ip2);
+    if (!ipCheck2.valid) {
+      return ipCheck2;
+    }
+    if (cidr2 !== void 0) {
+      if (!/^\d{1,3}$/.test(cidr2)) {
+        return {
+          valid: false,
+          message: _("CIDR must be between 0 and 128")
+        };
+      }
+      const cidrNum = parseInt(cidr2, 10);
+      if (cidrNum < 0 || cidrNum > 128) {
+        return {
+          valid: false,
+          message: _("CIDR must be between 0 and 128")
+        };
+      }
+    }
+    return { valid: true, message: _("Valid") };
+  }
   const subnetRegex = /^(\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2})?$/;
   if (!subnetRegex.test(value)) {
-    return {
-      valid: false,
-      message: _("Invalid format. Use X.X.X.X or X.X.X.X/Y")
-    };
+    return invalidFormat();
   }
   const [ip, cidr] = value.split("/");
   if (ip === "0.0.0.0") {
@@ -180,28 +348,28 @@ function validateShadowsocksUrl(url) {
         };
       }
     }
-    const serverPart = url.split("@")[1];
+    const atIndex = url.lastIndexOf("@");
+    const serverPart = atIndex === -1 ? "" : url.slice(atIndex + 1);
     if (!serverPart) {
       return {
         valid: false,
         message: _("Invalid Shadowsocks URL: missing server address")
       };
     }
-    const [server, portAndRest] = serverPart.split(":");
-    if (!server) {
+    const parsedHostPort = parseHostPort(serverPart);
+    if (!parsedHostPort || !parsedHostPort.host) {
       return {
         valid: false,
         message: _("Invalid Shadowsocks URL: missing server")
       };
     }
-    const port = portAndRest ? portAndRest.split(/[?#]/)[0] : null;
-    if (!port) {
+    if (!parsedHostPort.port) {
       return {
         valid: false,
         message: _("Invalid Shadowsocks URL: missing port")
       };
     }
-    const portNum = parseInt(port, 10);
+    const portNum = parseInt(parsedHostPort.port, 10);
     if (isNaN(portNum) || portNum < 1 || portNum > 65535) {
       return {
         valid: false,
@@ -255,18 +423,19 @@ function validateVlessUrl(url) {
         valid: false,
         message: "Invalid VLESS URL: missing host and UUID"
       };
-    const [userPart, hostPortPart] = userHostPort.split("@");
+    const atIndex = userHostPort.lastIndexOf("@");
+    const userPart = atIndex === -1 ? "" : userHostPort.slice(0, atIndex);
+    const hostPortPart = atIndex === -1 ? "" : userHostPort.slice(atIndex + 1);
     if (!userPart)
       return { valid: false, message: "Invalid VLESS URL: missing UUID" };
     if (!hostPortPart)
       return { valid: false, message: "Invalid VLESS URL: missing server" };
-    const [host, port] = hostPortPart.split(":");
-    if (!host)
+    const parsedHostPort = parseHostPort(hostPortPart);
+    if (!parsedHostPort || !parsedHostPort.host)
       return { valid: false, message: "Invalid VLESS URL: missing hostname" };
-    if (!port)
+    if (!parsedHostPort.port)
       return { valid: false, message: "Invalid VLESS URL: missing port" };
-    const cleanedPort = port.replace("/", "");
-    const portNum = Number(cleanedPort);
+    const portNum = Number(parsedHostPort.port);
     if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535)
       return {
         valid: false,
@@ -352,7 +521,9 @@ function validateTrojanUrl(url) {
     const body = url.slice("trojan://".length);
     const [mainPart] = body.split("#");
     const [userHostPort] = mainPart.split("?");
-    const [userPart, hostPortPart] = userHostPort.split("@");
+    const atIndex = userHostPort.lastIndexOf("@");
+    const userPart = atIndex === -1 ? "" : userHostPort.slice(0, atIndex);
+    const hostPortPart = atIndex === -1 ? "" : userHostPort.slice(atIndex + 1);
     if (!userHostPort)
       return {
         valid: false,
@@ -365,12 +536,12 @@ function validateTrojanUrl(url) {
         valid: false,
         message: "Invalid Trojan URL: missing hostname and port"
       };
-    const [host, port] = hostPortPart.split(":");
-    if (!host)
+    const parsedHostPort = parseHostPort(hostPortPart);
+    if (!parsedHostPort || !parsedHostPort.host)
       return { valid: false, message: "Invalid Trojan URL: missing hostname" };
-    if (!port)
+    if (!parsedHostPort.port)
       return { valid: false, message: "Invalid Trojan URL: missing port" };
-    const portNum = Number(port);
+    const portNum = Number(parsedHostPort.port);
     if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535)
       return {
         valid: false,
@@ -401,7 +572,9 @@ function validateSocksUrl(url) {
     }
     const body = url.replace(/^socks(4|4a|5):\/\//, "");
     const [authAndHost] = body.split("#");
-    const [credentials, hostPortPart] = authAndHost.includes("@") ? authAndHost.split("@") : [null, authAndHost];
+    const atIndex = authAndHost.lastIndexOf("@");
+    const credentials = atIndex === -1 ? null : authAndHost.slice(0, atIndex);
+    const hostPortPart = atIndex === -1 ? authAndHost : authAndHost.slice(atIndex + 1);
     if (credentials) {
       const [username, _password] = credentials.split(":");
       if (!username) {
@@ -417,26 +590,27 @@ function validateSocksUrl(url) {
         message: _("Invalid SOCKS URL: missing host and port")
       };
     }
-    const [host, port] = hostPortPart.split(":");
-    if (!host) {
+    const parsedHostPort = parseHostPort(hostPortPart);
+    if (!parsedHostPort || !parsedHostPort.host) {
       return {
         valid: false,
         message: _("Invalid SOCKS URL: missing hostname or IP")
       };
     }
-    if (!port) {
+    if (!parsedHostPort.port) {
       return { valid: false, message: _("Invalid SOCKS URL: missing port") };
     }
-    const portNum = Number(port);
+    const host = parsedHostPort.host;
+    const portNum = Number(parsedHostPort.port);
     if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
       return {
         valid: false,
         message: _("Invalid SOCKS URL: invalid port number")
       };
     }
-    const ipv4Result = validateIPV4(host);
+    const ipResult = validateIP(host);
     const domainResult = validateDomain(host);
-    if (!ipv4Result.valid && !domainResult.valid) {
+    if (!ipResult.valid && !domainResult.valid) {
       return {
         valid: false,
         message: _("Invalid SOCKS URL: invalid host format")
@@ -472,7 +646,9 @@ function validateHysteria2Url(url) {
         valid: false,
         message: _("Invalid HY2 URL: missing credentials/server")
       };
-    const [passwordPart, hostPortPart] = authHostPort.split("@");
+    const atIndex = authHostPort.lastIndexOf("@");
+    const passwordPart = atIndex === -1 ? "" : authHostPort.slice(0, atIndex);
+    const hostPortPart = atIndex === -1 ? "" : authHostPort.slice(atIndex + 1);
     if (!passwordPart)
       return { valid: false, message: _("Invalid HY2 URL: missing password") };
     if (!hostPortPart)
@@ -480,13 +656,12 @@ function validateHysteria2Url(url) {
         valid: false,
         message: _("Invalid HY2 URL: missing host & port")
       };
-    const [host, port] = hostPortPart.split(":");
-    if (!host)
+    const parsedHostPort = parseHostPort(hostPortPart);
+    if (!parsedHostPort || !parsedHostPort.host)
       return { valid: false, message: _("Invalid HY2 URL: missing host") };
-    if (!port)
+    if (!parsedHostPort.port)
       return { valid: false, message: _("Invalid HY2 URL: missing port") };
-    const cleanedPort = port.replace("/", "");
-    const portEntries = cleanedPort.split(",");
+    const portEntries = parsedHostPort.port.split(",");
     const isValidPortNumber = (value) => {
       if (!/^\d+$/.test(value)) return false;
       const num = Number(value);
@@ -4939,6 +5114,7 @@ return baseclass.extend({
   logger,
   maskIP,
   onMount,
+  parseHostPort,
   parseQueryString,
   parseValueList,
   preserveScrollForPage,
@@ -4948,7 +5124,9 @@ return baseclass.extend({
   svgEl,
   validateDNS,
   validateDomain,
+  validateIP,
   validateIPV4,
+  validateIPV6,
   validateOutboundJson,
   validatePath,
   validateProxyUrl,

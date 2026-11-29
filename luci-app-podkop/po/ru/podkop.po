@@ -7,9 +7,9 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PODKOP\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-05-29 16:40+0300\n"
-"PO-Revision-Date: 2026-05-29 16:40+0300\n"
-"Last-Translator: divocatt\n"
+"POT-Creation-Date: 2026-11-29 23:33+0500\n"
+"PO-Revision-Date: 2026-11-29 23:33+0500\n"
+"Last-Translator: WavyCat\n"
 "Language-Team: none\n"
 "Language: ru\n"
 "MIME-Version: 1.0\n"
@@ -86,6 +86,9 @@ msgstr "Проверки не выполнены"
 msgid "Checks passed"
 msgstr "Проверки пройдены"
 
+msgid "CIDR must be between 0 and 128"
+msgstr "CIDR должен быть между 0 и 128"
+
 msgid "CIDR must be between 0 and 32"
 msgstr "CIDR должен быть между 0 и 32"
 
@@ -128,6 +131,9 @@ msgstr "Дашборд сейчас недоступен"
 msgid "Default"
 msgstr "По умолчанию"
 
+msgid "Default (sing-box)"
+msgstr "По умолчанию (sing-box)"
+
 msgid "Delay in milliseconds before reloading podkop after interface UP"
 msgstr "Задержка в миллисекундах перед перезагрузкой podkop после поднятия интерфейса"
 
@@ -164,6 +170,9 @@ msgstr "DNS через TLS (DoT)"
 msgid "DNS Protocol Type"
 msgstr "Тип протокола DNS"
 
+msgid "DNS resolution strategy for sing-box. Default leaves the ordering to sing-box"
+msgstr "Стратегия разрешения DNS для sing-box. По умолчанию порядок определяется самим sing-box"
+
 msgid "DNS Rewrite TTL"
 msgstr "Перезапись TTL для DNS"
 
@@ -172,6 +181,9 @@ msgstr "DNS-сервер"
 
 msgid "DNS server address cannot be empty"
 msgstr "Адрес DNS-сервера не может быть пустым"
+
+msgid "DNS Strategy"
+msgstr "Стратегия DNS"
 
 msgid "Do not panic, everything can be fixed, just..."
 msgstr "Не паникуйте, всё можно исправить, просто..."
@@ -514,6 +526,12 @@ msgstr "Настройки podkop"
 
 msgid "Podkop will not modify your DHCP configuration"
 msgstr "Podkop не будет изменять вашу конфигурацию DHCP."
+
+msgid "Prefer IPv4"
+msgstr "Предпочитать IPv4"
+
+msgid "Prefer IPv6"
+msgstr "Предпочитать IPv6"
 
 msgid "Proxy Configuration URL"
 msgstr "URL конфигурации прокси"

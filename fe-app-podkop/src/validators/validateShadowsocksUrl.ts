@@ -1,4 +1,5 @@
-import { ValidationResult } from './types';
+import type { ValidationResult } from './types';
+import { parseHostPort } from '../helpers/parseHostPort';
 
 // TODO refactor current validation and add tests
 export function validateShadowsocksUrl(url: string): ValidationResult {
@@ -50,7 +51,8 @@ export function validateShadowsocksUrl(url: string): ValidationResult {
       }
     }
 
-    const serverPart = url.split('@')[1];
+    const atIndex = url.lastIndexOf('@');
+    const serverPart = atIndex === -1 ? '' : url.slice(atIndex + 1);
 
     if (!serverPart) {
       return {
@@ -59,25 +61,23 @@ export function validateShadowsocksUrl(url: string): ValidationResult {
       };
     }
 
-    const [server, portAndRest] = serverPart.split(':');
+    const parsedHostPort = parseHostPort(serverPart);
 
-    if (!server) {
+    if (!parsedHostPort || !parsedHostPort.host) {
       return {
         valid: false,
         message: _('Invalid Shadowsocks URL: missing server'),
       };
     }
 
-    const port = portAndRest ? portAndRest.split(/[?#]/)[0] : null;
-
-    if (!port) {
+    if (!parsedHostPort.port) {
       return {
         valid: false,
         message: _('Invalid Shadowsocks URL: missing port'),
       };
     }
 
-    const portNum = parseInt(port, 10);
+    const portNum = parseInt(parsedHostPort.port, 10);
 
     if (isNaN(portNum) || portNum < 1 || portNum > 65535) {
       return {

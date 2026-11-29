@@ -125,6 +125,7 @@ start_main() {
 
     mkdir -p "$TMP_SING_BOX_FOLDER"
     mkdir -p "$TMP_RULESET_FOLDER"
+    mkdir -p "$TMP_COMMUNITY_IPV6_FOLDER"
 
     # base
     route_table_rule_mark
@@ -163,13 +164,19 @@ stop_main() {
     fi
 
     log "Flush ip rule"
-    if ip rule list | grep -q "podkop"; then
-        ip rule del fwmark "$NFT_FAKEIP_MARK"/"$NFT_FAKEIP_MARK" table "$RT_TABLE_NAME" priority 105
+    if ip -4 rule list | grep -q "podkop"; then
+        ip -4 rule del fwmark "$NFT_FAKEIP_MARK"/"$NFT_FAKEIP_MARK" table "$RT_TABLE_NAME" priority 105
+    fi
+    if ip -6 rule list | grep -q "podkop"; then
+        ip -6 rule del fwmark "$NFT_FAKEIP_MARK"/"$NFT_FAKEIP_MARK" table "$RT_TABLE_NAME" priority 105
     fi
 
     log "Flush ip route"
-    if ip route list table "$RT_TABLE_NAME" > /dev/null 2>&1; then
-        ip route flush table "$RT_TABLE_NAME"
+    if ip -4 route list table "$RT_TABLE_NAME" > /dev/null 2>&1; then
+        ip -4 route flush table "$RT_TABLE_NAME"
+    fi
+    if ip -6 route list table "$RT_TABLE_NAME" > /dev/null 2>&1; then
+        ip -6 route flush table "$RT_TABLE_NAME"
     fi
 
     log "Stop sing-box"
@@ -253,18 +260,32 @@ br_netfilter_disable() {
 route_table_rule_mark() {
     grep -q "105 $RT_TABLE_NAME" /etc/iproute2/rt_tables || echo "105 $RT_TABLE_NAME" >> /etc/iproute2/rt_tables
 
-    if ! ip route list table "$RT_TABLE_NAME" 2> /dev/null | grep -q "local default dev lo scope host"; then
-        log "Added route for tproxy" "debug"
-        ip route add local 0.0.0.0/0 dev lo table "$RT_TABLE_NAME"
+    if ! ip -4 route list table "$RT_TABLE_NAME" 2> /dev/null | grep -q "local default dev lo scope host"; then
+        log "Added IPv4 route for tproxy" "debug"
+        ip -4 route add local 0.0.0.0/0 dev lo table "$RT_TABLE_NAME"
     else
-        log "Route for tproxy exists" "debug"
+        log "IPv4 route for tproxy exists" "debug"
     fi
 
-    if ! ip rule list | grep -q "from all fwmark $NFT_FAKEIP_MARK/$NFT_FAKEIP_MARK lookup $RT_TABLE_NAME"; then
-        log "Create marking rule" "debug"
+    if ! ip -6 route list table "$RT_TABLE_NAME" 2> /dev/null | grep -q "local .*dev lo"; then
+        log "Added IPv6 route for tproxy" "debug"
+        ip -6 route add local ::/0 dev lo table "$RT_TABLE_NAME"
+    else
+        log "IPv6 route for tproxy exists" "debug"
+    fi
+
+    if ! ip -4 rule list | grep -q "from all fwmark $NFT_FAKEIP_MARK/$NFT_FAKEIP_MARK lookup $RT_TABLE_NAME"; then
+        log "Create IPv4 marking rule" "debug"
         ip -4 rule add fwmark "$NFT_FAKEIP_MARK"/"$NFT_FAKEIP_MARK" table "$RT_TABLE_NAME" priority 105
     else
-        log "Marking rule exist" "debug"
+        log "IPv4 marking rule exist" "debug"
+    fi
+
+    if ! ip -6 rule list | grep -q "from all fwmark $NFT_FAKEIP_MARK/$NFT_FAKEIP_MARK lookup $RT_TABLE_NAME"; then
+        log "Create IPv6 marking rule" "debug"
+        ip -6 rule add fwmark "$NFT_FAKEIP_MARK"/"$NFT_FAKEIP_MARK" table "$RT_TABLE_NAME" priority 105
+    else
+        log "IPv6 marking rule exist" "debug"
     fi
 }
 
@@ -281,11 +302,15 @@ nft_init_interfaces_set() {
 
 create_nft_rules() {
     log "Create nft table"
+    if nft list table inet "$NFT_TABLE_NAME" > /dev/null 2>&1; then
+        log "Existing nft table found, recreating" "debug"
+        nft delete table inet "$NFT_TABLE_NAME"
+    fi
     nft_create_table "$NFT_TABLE_NAME"
 
     log "Create localv4 set"
     nft_create_ipv4_set "$NFT_TABLE_NAME" "$NFT_LOCALV4_SET_NAME"
-    nft add element inet "$NFT_TABLE_NAME" localv4 '{
+    nft add element inet "$NFT_TABLE_NAME" "$NFT_LOCALV4_SET_NAME" '{
         0.0.0.0/8,
         10.0.0.0/8,
         127.0.0.0/8,
@@ -301,8 +326,21 @@ create_nft_rules() {
         240.0.0.0-255.255.255.255
     }'
 
+    log "Create localv6 set"
+    nft_create_ipv6_set "$NFT_TABLE_NAME" "$NFT_LOCALV6_SET_NAME"
+    nft add element inet "$NFT_TABLE_NAME" "$NFT_LOCALV6_SET_NAME" '{
+        ::/128,
+        ::1/128,
+        fc00::/7,
+        fe80::/10,
+        ff00::/8
+    }'
+
     log "Create common set"
     nft_create_ipv4_set "$NFT_TABLE_NAME" "$NFT_COMMON_SET_NAME"
+
+    log "Create common IPv6 set"
+    nft_create_ipv6_set "$NFT_TABLE_NAME" "$NFT_COMMONV6_SET_NAME"
 
     log "Create interface set"
     nft_init_interfaces_set
@@ -317,22 +355,37 @@ create_nft_rules() {
     nft add rule inet "$NFT_TABLE_NAME" mangle iifname "@$NFT_INTERFACE_SET_NAME" ip daddr "@$NFT_COMMON_SET_NAME" meta l4proto udp meta mark set "$NFT_FAKEIP_MARK" counter
     nft add rule inet "$NFT_TABLE_NAME" mangle iifname "@$NFT_INTERFACE_SET_NAME" ip daddr "$SB_FAKEIP_INET4_RANGE" meta l4proto tcp meta mark set "$NFT_FAKEIP_MARK" counter
     nft add rule inet "$NFT_TABLE_NAME" mangle iifname "@$NFT_INTERFACE_SET_NAME" ip daddr "$SB_FAKEIP_INET4_RANGE" meta l4proto udp meta mark set "$NFT_FAKEIP_MARK" counter
+    nft add rule inet "$NFT_TABLE_NAME" mangle iifname "@$NFT_INTERFACE_SET_NAME" ip6 daddr "@$NFT_COMMONV6_SET_NAME" meta l4proto tcp meta mark set "$NFT_FAKEIP_MARK" counter
+    nft add rule inet "$NFT_TABLE_NAME" mangle iifname "@$NFT_INTERFACE_SET_NAME" ip6 daddr "@$NFT_COMMONV6_SET_NAME" meta l4proto udp meta mark set "$NFT_FAKEIP_MARK" counter
+    nft add rule inet "$NFT_TABLE_NAME" mangle iifname "@$NFT_INTERFACE_SET_NAME" ip6 daddr "$SB_FAKEIP_INET6_RANGE" meta l4proto tcp meta mark set "$NFT_FAKEIP_MARK" counter
+    nft add rule inet "$NFT_TABLE_NAME" mangle iifname "@$NFT_INTERFACE_SET_NAME" ip6 daddr "$SB_FAKEIP_INET6_RANGE" meta l4proto udp meta mark set "$NFT_FAKEIP_MARK" counter
 
     nft add rule inet "$NFT_TABLE_NAME" proxy meta mark \& "$NFT_FAKEIP_MARK" == "$NFT_FAKEIP_MARK" meta l4proto tcp tproxy ip to 127.0.0.1:1602 counter
     nft add rule inet "$NFT_TABLE_NAME" proxy meta mark \& "$NFT_FAKEIP_MARK" == "$NFT_FAKEIP_MARK" meta l4proto udp tproxy ip to 127.0.0.1:1602 counter
+    nft add rule inet "$NFT_TABLE_NAME" proxy meta mark \& "$NFT_FAKEIP_MARK" == "$NFT_FAKEIP_MARK" meta l4proto tcp tproxy ip6 to '[::1]:1602' counter
+    nft add rule inet "$NFT_TABLE_NAME" proxy meta mark \& "$NFT_FAKEIP_MARK" == "$NFT_FAKEIP_MARK" meta l4proto udp tproxy ip6 to '[::1]:1602' counter
 
     nft add rule inet "$NFT_TABLE_NAME" mangle_output ip daddr "@$NFT_LOCALV4_SET_NAME" return
+    nft add rule inet "$NFT_TABLE_NAME" mangle_output ip6 daddr "@$NFT_LOCALV6_SET_NAME" return
     nft add rule inet "$NFT_TABLE_NAME" mangle_output meta mark "$NFT_OUTBOUND_MARK" counter return
     nft add rule inet "$NFT_TABLE_NAME" mangle_output ip daddr "@$NFT_COMMON_SET_NAME" meta l4proto tcp meta mark set "$NFT_FAKEIP_MARK" counter
     nft add rule inet "$NFT_TABLE_NAME" mangle_output ip daddr "@$NFT_COMMON_SET_NAME" meta l4proto udp meta mark set "$NFT_FAKEIP_MARK" counter
     nft add rule inet "$NFT_TABLE_NAME" mangle_output ip daddr "$SB_FAKEIP_INET4_RANGE" meta l4proto tcp meta mark set "$NFT_FAKEIP_MARK" counter
     nft add rule inet "$NFT_TABLE_NAME" mangle_output ip daddr "$SB_FAKEIP_INET4_RANGE" meta l4proto udp meta mark set "$NFT_FAKEIP_MARK" counter
+    nft add rule inet "$NFT_TABLE_NAME" mangle_output ip6 daddr "@$NFT_COMMONV6_SET_NAME" meta l4proto tcp meta mark set "$NFT_FAKEIP_MARK" counter
+    nft add rule inet "$NFT_TABLE_NAME" mangle_output ip6 daddr "@$NFT_COMMONV6_SET_NAME" meta l4proto udp meta mark set "$NFT_FAKEIP_MARK" counter
+    nft add rule inet "$NFT_TABLE_NAME" mangle_output ip6 daddr "$SB_FAKEIP_INET6_RANGE" meta l4proto tcp meta mark set "$NFT_FAKEIP_MARK" counter
+    nft add rule inet "$NFT_TABLE_NAME" mangle_output ip6 daddr "$SB_FAKEIP_INET6_RANGE" meta l4proto udp meta mark set "$NFT_FAKEIP_MARK" counter
 
     local exclude_ntp
     config_get_bool exclude_ntp "settings" "exclude_ntp" "0"
     if [ "$exclude_ntp" -eq 1 ]; then
         log "NTP traffic exclude for proxy"
         nft insert rule inet "$NFT_TABLE_NAME" mangle udp dport 123 return
+    fi
+
+    if ! nft list table inet "$NFT_TABLE_NAME" > /dev/null 2>&1; then
+        log "Failed to create nft table $NFT_TABLE_NAME" "error"
     fi
 }
 
@@ -490,6 +543,10 @@ list_update() {
     local delay=3
     local i
 
+    # Set by import_community_service_subnet_list_handler when a cached IPv6
+    # community ruleset changed and sing-box has to be restarted to apply it.
+    community_ipv6_changed=0
+
     # DNS Check
     for i in $(seq 1 $nslookup_attempts); do
         if nslookup -timeout=$nslookup_timeout openwrt.org > /dev/null 2>&1; then
@@ -540,7 +597,14 @@ list_update() {
     config_foreach import_domains_from_remote_domain_lists "section"
     config_foreach import_subnets_from_remote_subnet_lists "section"
 
-    if [ $? -eq 0 ]; then
+    local import_status=$?
+
+    if [ "$community_ipv6_changed" -eq 1 ] && pgrep -f "sing-box" > /dev/null 2>&1; then
+        echolog "♻️ Restarting sing-box to apply IPv6 community lists"
+        /etc/init.d/sing-box restart > /dev/null 2>&1
+    fi
+
+    if [ "$import_status" -eq 0 ]; then
         echolog "✅ Lists update completed successfully"
     else
         echolog "❌ Lists update failed"
@@ -605,6 +669,10 @@ sing_box_configure_inbounds() {
     config=$(
         sing_box_cm_add_tproxy_inbound \
             "$config" "$SB_TPROXY_INBOUND_TAG" "$SB_TPROXY_INBOUND_ADDRESS" "$SB_TPROXY_INBOUND_PORT" true true
+    )
+    config=$(
+        sing_box_cm_add_tproxy_inbound \
+            "$config" "$SB_TPROXY_INBOUND6_TAG" "$SB_TPROXY_INBOUND6_ADDRESS" "$SB_TPROXY_INBOUND6_PORT" true true
     )
     config=$(
         sing_box_cm_add_direct_inbound "$config" "$SB_DNS_INBOUND_TAG" "$SB_DNS_INBOUND_ADDRESS" "$SB_DNS_INBOUND_PORT"
@@ -765,9 +833,10 @@ configure_outbound_handler() {
         local outbound_tag
         outbound_tag="$(get_outbound_tag_by_section "$section")"
 
+        dns_domain_resolver=""
         if [ "$domain_resolver_enabled" -eq 1 ]; then
-            domain_resolver_dns_server_address="$(url_get_host "$dns_server")"
-            if ! is_ipv4 "$domain_resolver_dns_server_address"; then
+            domain_resolver_dns_server_address="$(url_get_host "$domain_resolver_dns_server")"
+            if ! is_ip_literal "$domain_resolver_dns_server_address"; then
                 dns_domain_resolver=$SB_BOOTSTRAP_SERVER_TAG
             fi
             domain_resolver_tag="$(get_domain_resolver_tag "$section")"
@@ -792,7 +861,15 @@ configure_outbound_handler() {
 
 sing_box_configure_dns() {
     log "Configure the DNS section of a sing-box JSON configuration"
-    config=$(sing_box_cm_configure_dns "$config" "$SB_DNS_SERVER_TAG" "ipv4_only" true)
+
+    local dns_strategy
+    config_get dns_strategy "settings" "dns_strategy" "$SB_DNS_STRATEGY_DEFAULT"
+    case "$dns_strategy" in
+    prefer_ipv4 | prefer_ipv6) ;;
+    *) dns_strategy="" ;;
+    esac
+
+    config=$(sing_box_cm_configure_dns "$config" "$SB_DNS_SERVER_TAG" "$dns_strategy" true)
 
     log "Adding DNS Servers" "debug"
     local dns_type dns_server bootstrap_dns_server dns_domain_resolver dns_server_address
@@ -800,28 +877,32 @@ sing_box_configure_dns() {
     config_get dns_server "settings" "dns_server" "1.1.1.1"
     config_get bootstrap_dns_server "settings" "bootstrap_dns_server" "77.88.8.8"
 
+    dns_domain_resolver=""
     dns_server_address="$(url_get_host "$dns_server")"
-    if ! is_ipv4 "$dns_server_address"; then
+    if ! is_ip_literal "$dns_server_address"; then
         dns_domain_resolver=$SB_BOOTSTRAP_SERVER_TAG
     fi
 
     config=$(sing_box_cm_add_udp_dns_server "$config" "$SB_BOOTSTRAP_SERVER_TAG" "$bootstrap_dns_server" 53)
     config=$(sing_box_cf_add_dns_server "$config" "$dns_type" "$SB_DNS_SERVER_TAG" "$dns_server" "$dns_domain_resolver")
-    config=$(sing_box_cm_add_fakeip_dns_server "$config" "$SB_FAKEIP_DNS_SERVER_TAG" "$SB_FAKEIP_INET4_RANGE")
+    config=$(sing_box_cm_add_fakeip_dns_server "$config" "$SB_FAKEIP_DNS_SERVER_TAG" "$SB_FAKEIP_INET4_RANGE" "$SB_FAKEIP_INET6_RANGE")
 
     log "Adding DNS Rules"
-    local rewrite_ttl service_domains
+    local rewrite_ttl service_domains fakeip_query_types
     config_get rewrite_ttl "settings" "dns_rewrite_ttl" "60"
+    fakeip_query_types=$(comma_string_to_json_array "A,AAAA")
 
     config=$(sing_box_cm_add_dns_reject_rule "$config" "query_type" "HTTPS")
     config=$(sing_box_cm_add_dns_reject_rule "$config" "domain_suffix" '"use-application-dns.net"')
     config=$(sing_box_cm_add_dns_route_rule "$config" "$SB_FAKEIP_DNS_SERVER_TAG" "$SB_FAKEIP_DNS_RULE_TAG")
     config=$(sing_box_cm_patch_dns_route_rule "$config" "$SB_FAKEIP_DNS_RULE_TAG" "rewrite_ttl" "$rewrite_ttl")
+    config=$(sing_box_cm_patch_dns_route_rule "$config" "$SB_FAKEIP_DNS_RULE_TAG" "query_type" "$fakeip_query_types")
     # The service domains have a rule apart from the rule sets: since sing-box 1.14 a rule set of
     # several rules (the community list "discord") next to "domain" matches only together with it.
     # The rule above has no condition until a list is added, and is not saved without one.
     config=$(sing_box_cm_add_dns_route_rule "$config" "$SB_FAKEIP_DNS_SERVER_TAG" "$SB_FAKEIP_SERVICE_DNS_RULE_TAG")
     config=$(sing_box_cm_patch_dns_route_rule "$config" "$SB_FAKEIP_SERVICE_DNS_RULE_TAG" "rewrite_ttl" "$rewrite_ttl")
+    config=$(sing_box_cm_patch_dns_route_rule "$config" "$SB_FAKEIP_SERVICE_DNS_RULE_TAG" "query_type" "$fakeip_query_types")
     service_domains=$(comma_string_to_json_array "$FAKEIP_TEST_DOMAIN,$CHECK_PROXY_IP_DOMAIN")
     config=$(sing_box_cm_patch_dns_route_rule "$config" "$SB_FAKEIP_SERVICE_DNS_RULE_TAG" "domain" "$service_domains")
 }
@@ -839,7 +920,7 @@ sing_box_configure_route() {
     fi
 
     local sniff_inbounds
-    sniff_inbounds=$(comma_string_to_json_array "$SB_TPROXY_INBOUND_TAG,$SB_DNS_INBOUND_TAG")
+    sniff_inbounds=$(comma_string_to_json_array "$SB_TPROXY_INBOUND_TAG,$SB_TPROXY_INBOUND6_TAG,$SB_DNS_INBOUND_TAG")
     config=$(sing_box_cm_sniff_route_rule "$config" "inbound" "$sniff_inbounds")
 
     config=$(sing_box_cm_add_hijack_dns_route_rule "$config" "protocol" "dns")
@@ -847,13 +928,13 @@ sing_box_configure_route() {
     local disable_quic
     config_get_bool disable_quic "settings" "disable_quic" 0
     if [ "$disable_quic" -eq 1 ]; then
-        config=$(sing_box_cf_add_single_key_reject_rule "$config" "$SB_TPROXY_INBOUND_TAG" "protocol" "quic")
+        config=$(sing_box_cf_add_single_key_reject_rule "$config" "$SB_TPROXY_INBOUND_TAGS_JSON" "protocol" "quic")
     fi
 
     local first_outbound_section
     first_outbound_section="$(get_first_outbound_section)"
     first_outbound_tag="$(get_outbound_tag_by_section "$first_outbound_section")"
-    config=$(sing_box_cf_proxy_domain "$config" "$SB_TPROXY_INBOUND_TAG" "$CHECK_PROXY_IP_DOMAIN" "$first_outbound_tag")
+    config=$(sing_box_cf_proxy_domain "$config" "$SB_TPROXY_INBOUND_TAGS_JSON" "$CHECK_PROXY_IP_DOMAIN" "$first_outbound_tag")
     config=$(sing_box_cf_override_domain_port "$config" "$FAKEIP_TEST_DOMAIN" 8443)
 
     configure_common_reject_route_rule
@@ -863,7 +944,7 @@ sing_box_configure_route() {
     config_get routing_excluded_ips "settings" "routing_excluded_ips"
     if [ -n "$routing_excluded_ips" ]; then
         rule_tag="$(gen_id)"
-        config=$(sing_box_cm_add_route_rule "$config" "$rule_tag" "$SB_TPROXY_INBOUND_TAG" "$SB_DIRECT_OUTBOUND_TAG")
+        config=$(sing_box_cm_add_route_rule "$config" "$rule_tag" "$SB_TPROXY_INBOUND_TAGS_JSON" "$SB_DIRECT_OUTBOUND_TAG")
         config_list_foreach "settings" "routing_excluded_ips" exclude_source_ip_from_routing_handler "$rule_tag"
     fi
 
@@ -881,7 +962,7 @@ include_source_ips_in_routing_handler() {
         rule_tag="$(gen_id)"
         config=$(
             sing_box_cm_add_route_rule \
-                "$config" "$rule_tag" "$SB_TPROXY_INBOUND_TAG" "$(get_outbound_tag_by_section "$section")"
+                "$config" "$rule_tag" "$SB_TPROXY_INBOUND_TAGS_JSON" "$(get_outbound_tag_by_section "$section")"
         )
         config_list_foreach "$section" "fully_routed_ips" include_source_ip_in_routing_handler "$rule_tag"
     fi
@@ -900,7 +981,7 @@ configure_common_reject_route_rule() {
             fi
         done
         if [ "$block_section_lists_enabled" -eq 1 ]; then
-            config=$(sing_box_cm_add_reject_route_rule "$config" "$SB_REJECT_RULE_TAG" "$SB_TPROXY_INBOUND_TAG")
+            config=$(sing_box_cm_add_reject_route_rule "$config" "$SB_REJECT_RULE_TAG" "$SB_TPROXY_INBOUND_TAGS_JSON")
         else
             log "Block sections does not have any enabled list, reject rule is not required" "warn"
         fi
@@ -920,7 +1001,7 @@ configure_common_direct_route_rule() {
             fi
         done
         if [ "$exclusion_section_list_enabled" -eq 1 ]; then
-            config=$(sing_box_cm_add_route_rule "$config" "$SB_EXCLUSION_RULE_TAG" "$SB_TPROXY_INBOUND_TAG" \
+            config=$(sing_box_cm_add_route_rule "$config" "$SB_EXCLUSION_RULE_TAG" "$SB_TPROXY_INBOUND_TAGS_JSON" \
                 "$SB_DIRECT_OUTBOUND_TAG")
         else
             log "Exclusion sections does not have any enabled list, route rule is not required" "warn"
@@ -967,7 +1048,7 @@ configure_routing_for_section_lists() {
     proxy | vpn)
         route_rule_tag="$(gen_id)"
         outbound_tag=$(get_outbound_tag_by_section "$section")
-        config=$(sing_box_cm_add_route_rule "$config" "$route_rule_tag" "$SB_TPROXY_INBOUND_TAG" "$outbound_tag")
+        config=$(sing_box_cm_add_route_rule "$config" "$route_rule_tag" "$SB_TPROXY_INBOUND_TAGS_JSON" "$outbound_tag")
         ;;
     block)
         route_rule_tag="$SB_REJECT_RULE_TAG"
@@ -1039,6 +1120,42 @@ configure_community_list_handler() {
     config=$(sing_box_cm_add_remote_ruleset "$config" "$ruleset_tag" "$format" "$url" "$detour" "$update_interval")
     config=$(sing_box_cm_patch_route_rule "$config" "$route_rule_tag" "rule_set" "$ruleset_tag")
     config=$(sing_box_cm_patch_dns_route_rule "$config" "$SB_FAKEIP_DNS_RULE_TAG" "rule_set" "$ruleset_tag")
+
+    # The upstream SRS is built from IPv4 subnets only. Attach a separate IPv6
+    # ip_cidr ruleset to the same route rule (never to FakeIP DNS) so IPv6
+    # prefixes from the same service are routed instead of falling to direct.
+    if community_service_has_ipv6_list "$tag"; then
+        local ruleset_tag6 ruleset_filepath6
+        ruleset_tag6="$(get_ruleset_tag "$section" "$tag" "community-ipv6")"
+        ruleset_filepath6="$(get_community_ipv6_ruleset_filepath "$section" "$tag")"
+        create_source_rule_set "$ruleset_filepath6"
+        config=$(sing_box_cm_add_local_ruleset "$config" "$ruleset_tag6" "source" "$ruleset_filepath6")
+        config=$(sing_box_cm_patch_route_rule "$config" "$route_rule_tag" "rule_set" "$ruleset_tag6")
+    fi
+}
+
+# Returns success for community services that publish an IPv6 subnet list
+community_service_has_ipv6_list() {
+    case "$1" in
+    twitter | meta | telegram | cloudflare | hetzner | ovh | digitalocean | cloudfront | discord) return 0 ;;
+    *) return 1 ;;
+    esac
+}
+
+# Returns the cached local IPv6 ruleset path for a community service
+# Arguments:
+#   section: UCI section name
+#   service: community service name
+# Outputs:
+#   Absolute path to the cached ruleset JSON
+#######################################
+get_community_ipv6_ruleset_filepath() {
+    local section="$1"
+    local service="$2"
+    local ruleset_tag6
+
+    ruleset_tag6="$(get_ruleset_tag "$section" "$service" "community-ipv6")"
+    echo "$TMP_COMMUNITY_IPV6_FOLDER/$ruleset_tag6.json"
 }
 
 prepare_source_ruleset() {
@@ -1104,7 +1221,7 @@ configure_user_subnet_list() {
     items="$(parse_domain_or_subnet_string_to_commas_string "$items" "subnets")"
     json_array="$(comma_string_to_json_array "$items")"
     patch_source_ruleset_rules "$ruleset_filepath" "ip_cidr" "$json_array"
-    nft_add_set_elements "$NFT_TABLE_NAME" "$NFT_COMMON_SET_NAME" "$items"
+    nft_add_elements_by_family "$NFT_TABLE_NAME" "$NFT_COMMON_SET_NAME" "$NFT_COMMONV6_SET_NAME" "$items"
 }
 
 configure_local_domain_lists() {
@@ -1147,7 +1264,7 @@ import_local_subnets_list_handler() {
     fi
 
     import_plain_subnet_list_to_local_source_ruleset_chunked "$local_subnet_list_filepath" "$ruleset_filepath"
-    nft_add_set_elements_from_file_chunked "$local_subnet_list_filepath" "$NFT_TABLE_NAME" "$NFT_COMMON_SET_NAME"
+    nft_add_set_elements_from_file_chunked "$local_subnet_list_filepath" "$NFT_TABLE_NAME" "$NFT_COMMON_SET_NAME" 5000 "$NFT_COMMONV6_SET_NAME"
 }
 
 configure_remote_domain_or_subnet_list_handler() {
@@ -1327,43 +1444,71 @@ import_community_subnet_lists() {
     config_get community_lists "$section" "community_lists"
     if [ -n "$community_lists" ]; then
         log "Importing community subnet lists for '$section' section"
-        config_list_foreach "$section" "community_lists" import_community_service_subnet_list_handler
+        config_list_foreach "$section" "community_lists" import_community_service_subnet_list_handler "$section"
     fi
 }
 
 import_community_service_subnet_list_handler() {
     local service="$1"
+    local section="${2:-}"
+    local URL="" URL6=""
+    local set4="$NFT_COMMON_SET_NAME"
+    local set6="$NFT_COMMONV6_SET_NAME"
 
     case "$service" in
     "twitter")
         URL=$SUBNETS_TWITTER
+        URL6=$SUBNETS_TWITTER_V6
         ;;
     "meta")
         URL=$SUBNETS_META
+        URL6=$SUBNETS_META_V6
         ;;
     "telegram")
         URL=$SUBNETS_TELERAM
+        URL6=$SUBNETS_TELERAM_V6
         ;;
     "cloudflare")
         URL=$SUBNETS_CLOUDFLARE
+        URL6=$SUBNETS_CLOUDFLARE_V6
         ;;
     "hetzner")
         URL=$SUBNETS_HETZNER
+        URL6=$SUBNETS_HETZNER_V6
         ;;
     "ovh")
         URL=$SUBNETS_OVH
+        URL6=$SUBNETS_OVH_V6
         ;;
     "digitalocean")
         URL=$SUBNETS_DIGITALOCEAN
+        URL6=$SUBNETS_DIGITALOCEAN_V6
         ;;
     "cloudfront")
         URL=$SUBNETS_CLOUDFRONT
+        URL6=$SUBNETS_CLOUDFRONT_V6
         ;;
     "discord")
         URL=$SUBNETS_DISCORD
-        nft_create_ipv4_set "$NFT_TABLE_NAME" "$NFT_DISCORD_SET_NAME"
-        nft add rule inet "$NFT_TABLE_NAME" mangle iifname "@$NFT_INTERFACE_SET_NAME" ip daddr \
-            "@$NFT_DISCORD_SET_NAME" udp dport '{ 19000-20000, 50000-65535 }' meta mark set "$NFT_FAKEIP_MARK" counter
+        URL6=$SUBNETS_DISCORD_V6
+        set4="$NFT_DISCORD_SET_NAME"
+        set6="$NFT_DISCORDV6_SET_NAME"
+
+        if ! nft list set inet "$NFT_TABLE_NAME" "$NFT_DISCORD_SET_NAME" > /dev/null 2>&1; then
+            nft_create_ipv4_set "$NFT_TABLE_NAME" "$NFT_DISCORD_SET_NAME"
+        fi
+        if ! nft list chain inet "$NFT_TABLE_NAME" mangle | grep -q "@$NFT_DISCORD_SET_NAME"; then
+            nft insert rule inet "$NFT_TABLE_NAME" mangle iifname "@$NFT_INTERFACE_SET_NAME" ip daddr \
+                "@$NFT_DISCORD_SET_NAME" udp dport '{ 19000-20000, 50000-65535 }' meta mark set "$NFT_FAKEIP_MARK" counter
+        fi
+
+        if ! nft list set inet "$NFT_TABLE_NAME" "$NFT_DISCORDV6_SET_NAME" > /dev/null 2>&1; then
+            nft_create_ipv6_set "$NFT_TABLE_NAME" "$NFT_DISCORDV6_SET_NAME"
+        fi
+        if ! nft list chain inet "$NFT_TABLE_NAME" mangle | grep -q "@$NFT_DISCORDV6_SET_NAME"; then
+            nft insert rule inet "$NFT_TABLE_NAME" mangle iifname "@$NFT_INTERFACE_SET_NAME" ip6 daddr \
+                "@$NFT_DISCORDV6_SET_NAME" udp dport '{ 19000-20000, 50000-65535 }' meta mark set "$NFT_FAKEIP_MARK" counter
+        fi
         ;;
     "roblox")
         URL=$SUBNETS_ROBLOX
@@ -1379,16 +1524,42 @@ import_community_service_subnet_list_handler() {
 
     if [ $? -ne 0 ] || [ ! -s "$tmpfile" ]; then
         log "Download $service list failed" "error"
+        rm -f "$tmpfile"
         return 1
     fi
 
-    if [ "$service" = "discord" ]; then
-        nft_add_set_elements_from_file_chunked "$tmpfile" "$NFT_TABLE_NAME" "$NFT_DISCORD_SET_NAME"
-    else
-        nft_add_set_elements_from_file_chunked "$tmpfile" "$NFT_TABLE_NAME" "$NFT_COMMON_SET_NAME"
-    fi
-
+    nft_add_set_elements_from_file_chunked "$tmpfile" "$NFT_TABLE_NAME" "$set4" 5000 "$set6"
     rm -f "$tmpfile"
+
+    # Keep the sing-box IPv6 ruleset in sync with the downloaded list. Stage the
+    # new file and replace the cached one only after a successful download.
+    if [ -n "$URL6" ] && [ -n "$section" ]; then
+        local target_path new_path
+        target_path="$(get_community_ipv6_ruleset_filepath "$section" "$service")"
+        new_path="$target_path.new.$$"
+
+        mkdir -p "$TMP_COMMUNITY_IPV6_FOLDER"
+        jq -n '{version: 3, rules: []}' > "$new_path"
+        tmpfile=$(mktemp)
+        download_to_file "$URL6" "$tmpfile" "$http_proxy_address"
+
+        if [ $? -ne 0 ] || [ ! -s "$tmpfile" ]; then
+            log "Download $service IPv6 list failed" "warn"
+            rm -f "$tmpfile" "$new_path"
+        else
+            import_plain_subnet_list_to_local_source_ruleset_chunked "$tmpfile" "$new_path"
+            nft_add_set_elements_from_file_chunked "$tmpfile" "$NFT_TABLE_NAME" "" 5000 "$set6"
+            rm -f "$tmpfile"
+
+            if [ ! -f "$target_path" ] || \
+                [ "$(md5sum "$new_path" | awk '{print $1}')" != "$(md5sum "$target_path" | awk '{print $1}')" ]; then
+                mv "$new_path" "$target_path"
+                community_ipv6_changed=1
+            else
+                rm -f "$new_path"
+            fi
+        fi
+    fi
 }
 
 import_domains_from_remote_domain_lists() {
@@ -1494,7 +1665,7 @@ import_subnets_from_remote_json_file() {
     fi
 
     extract_ip_cidr_from_json_ruleset_to_file "$json_tmpfile" "$subnets_tmpfile"
-    nft_add_set_elements_from_file_chunked "$subnets_tmpfile" "$NFT_TABLE_NAME" "$NFT_COMMON_SET_NAME"
+    nft_add_set_elements_from_file_chunked "$subnets_tmpfile" "$NFT_TABLE_NAME" "$NFT_COMMON_SET_NAME" 5000 "$NFT_COMMONV6_SET_NAME"
     rm -f "$json_tmpfile" "$subnets_tmpfile"
 }
 
@@ -1520,7 +1691,7 @@ import_subnets_from_remote_srs_file() {
     fi
 
     extract_ip_cidr_from_json_ruleset_to_file "$json_tmpfile" "$subnets_tmpfile"
-    nft_add_set_elements_from_file_chunked "$subnets_tmpfile" "$NFT_TABLE_NAME" "$NFT_COMMON_SET_NAME"
+    nft_add_set_elements_from_file_chunked "$subnets_tmpfile" "$NFT_TABLE_NAME" "$NFT_COMMON_SET_NAME" 5000 "$NFT_COMMONV6_SET_NAME"
     rm -f "$binary_tmpfile" "$json_tmpfile" "$subnets_tmpfile"
 }
 
@@ -1544,7 +1715,7 @@ import_subnets_from_remote_plain_file() {
     ruleset_tag=$(get_ruleset_tag "$section" "remote" "subnets")
     ruleset_filepath="$TMP_RULESET_FOLDER/$ruleset_tag.json"
     import_plain_subnet_list_to_local_source_ruleset_chunked "$tmpfile" "$ruleset_filepath"
-    nft_add_set_elements_from_file_chunked "$tmpfile" "$NFT_TABLE_NAME" "$NFT_COMMON_SET_NAME"
+    nft_add_set_elements_from_file_chunked "$tmpfile" "$NFT_TABLE_NAME" "$NFT_COMMON_SET_NAME" 5000 "$NFT_COMMONV6_SET_NAME"
 
     rm -f "$tmpfile"
 }
@@ -1658,12 +1829,23 @@ get_service_listen_address() {
 nft_list_all_traffic_from_ip() {
     local ip="$1"
 
+    if is_ipv6 "$ip" || is_ipv6_cidr "$ip"; then
+        if ! nft list chain inet "$NFT_TABLE_NAME" mangle | grep -q "ip6 saddr $ip"; then
+            nft insert rule inet "$NFT_TABLE_NAME" mangle iifname "@$NFT_INTERFACE_SET_NAME" ip6 saddr "$ip" \
+                meta l4proto tcp meta mark set "$NFT_FAKEIP_MARK" counter
+            nft insert rule inet "$NFT_TABLE_NAME" mangle iifname "@$NFT_INTERFACE_SET_NAME" ip6 saddr "$ip" \
+                meta l4proto udp meta mark set "$NFT_FAKEIP_MARK" counter
+            nft insert rule inet "$NFT_TABLE_NAME" mangle ip6 saddr "$ip" ip6 daddr "@$NFT_LOCALV6_SET_NAME" return
+        fi
+        return
+    fi
+
     if ! nft list chain inet "$NFT_TABLE_NAME" mangle | grep -q "ip saddr $ip"; then
         nft insert rule inet "$NFT_TABLE_NAME" mangle iifname "@$NFT_INTERFACE_SET_NAME" ip saddr "$ip" \
             meta l4proto tcp meta mark set "$NFT_FAKEIP_MARK" counter
         nft insert rule inet "$NFT_TABLE_NAME" mangle iifname "@$NFT_INTERFACE_SET_NAME" ip saddr "$ip" \
             meta l4proto udp meta mark set "$NFT_FAKEIP_MARK" counter
-        nft insert rule inet "$NFT_TABLE_NAME" mangle ip saddr "$ip" ip daddr @localv4 return
+        nft insert rule inet "$NFT_TABLE_NAME" mangle ip saddr "$ip" ip daddr "@$NFT_LOCALV4_SET_NAME" return
     fi
 }
 
@@ -2226,18 +2408,23 @@ check_sing_box() {
 
     # Check if sing-box is listening on required ports
     local port_53_ok=0
-    local port_1602_ok=0
+    local port_1602_v4_ok=0
+    local port_1602_v6_ok=0
 
     if netstat -ln 2> /dev/null | grep -q "127.0.0.42:53"; then
         port_53_ok=1
     fi
 
     if netstat -ln 2> /dev/null | grep -q "127.0.0.1:1602"; then
-        port_1602_ok=1
+        port_1602_v4_ok=1
     fi
 
-    # Both ports must be listening
-    if [ "$port_53_ok" = "1" ] && [ "$port_1602_ok" = "1" ]; then
+    if netstat -ln 2> /dev/null | grep -q "::1:1602"; then
+        port_1602_v6_ok=1
+    fi
+
+    # DNS plus both TPROXY inbounds must be listening
+    if [ "$port_53_ok" = "1" ] && [ "$port_1602_v4_ok" = "1" ] && [ "$port_1602_v6_ok" = "1" ]; then
         sing_box_ports_listening=1
     fi
 
@@ -2695,6 +2882,15 @@ global_check() {
         print_global "✅ Sing-box works with FakeIP: $fakeip_address"
     else
         print_global "❌ Sing-box does NOT work with FakeIP: $fakeip_address"
+    fi
+
+    local fakeip_address6
+    fakeip_address6=$(dig +short AAAA @127.0.0.42 $FAKEIP_TEST_DOMAIN)
+
+    if echo "$fakeip_address6" | grep -q "^2001:2:"; then
+        print_global "✅ Sing-box works with IPv6 FakeIP: $fakeip_address6"
+    else
+        print_global "❌ Sing-box does NOT work with IPv6 FakeIP: $fakeip_address6"
     fi
 }
 

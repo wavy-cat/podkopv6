@@ -14,9 +14,35 @@ export const additionalValidDns = [
   ['DoH domain with port 443', 'cloudflare-dns.com:443/dns-query'],
 ];
 
-const validDns = [...validIPs, ...validDomains, ...additionalValidDns];
+export const validIPv6Dns = [
+  ['Bare IPv6', '2606:4700:4700::1111'],
+  ['Bracketed IPv6', '[2606:4700:4700::1111]'],
+  ['Bracketed IPv6 with port', '[2606:4700:4700::1111]:853'],
+  ['Bracketed IPv6 DoH', '[2001:4860:4860::8888]/dns-query'],
+  ['Bracketed IPv6 DoH with port', '[2001:4860:4860::8888]:443/dns-query'],
+  ['Bracketed loopback', '[::1]'],
+  ['Bracketed loopback with port', '[::1]:53'],
+];
 
-const invalidDns = [...invalidIPs, ...invalidDomains];
+export const invalidIPv6Dns = [
+  ['Unmatched opening bracket', '[2606:4700:4700::1111'],
+  ['Unmatched closing bracket', '2606:4700:4700::1111]'],
+  ['Empty brackets', '[]'],
+  ['Bracketed loopback with empty port', '[::1]:'],
+  ['Bracketed loopback with out-of-range port', '[::1]:99999'],
+  ['Bracketed loopback with non-numeric port', '[::1]:abc'],
+  ['Space before port', '[::1] :53'],
+  ['Invalid IPv6 inside brackets', '[zzzz::1]'],
+];
+
+const validDns = [
+  ...validIPs,
+  ...validDomains,
+  ...additionalValidDns,
+  ...validIPv6Dns,
+];
+
+const invalidDns = [...invalidIPs, ...invalidDomains, ...invalidIPv6Dns];
 
 describe('validateDns', () => {
   describe.each(validDns)('Valid dns: %s', (_desc, domain) => {

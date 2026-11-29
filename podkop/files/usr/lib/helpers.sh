@@ -1,19 +1,167 @@
 # Check if string is valid IPv4
 is_ipv4() {
     local ip="$1"
-    local regex="^((25[0-5]|(2[0-4]|1\d|[1-9]|)\d)\.?\b){4}$"
+    local octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])'
+    local regex="^(${octet}\.){3}${octet}$"
     [[ "$ip" =~ $regex ]]
 }
 
 # Check if string is valid IPv4 with CIDR mask
 is_ipv4_cidr() {
     local ip="$1"
-    local regex="^((25[0-5]|(2[0-4]|1\d|[1-9]|)\d)\.?\b){4}(\/(3[0-2]|2[0-9]|1[0-9]|[0-9]))$"
+    local octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])'
+    local regex="^(${octet}\.){3}${octet}/(3[0-2]|2[0-9]|1[0-9]|[0-9])$"
     [[ "$ip" =~ $regex ]]
 }
 
 is_ipv4_ip_or_ipv4_cidr() {
     is_ipv4 "$1" || is_ipv4_cidr "$1"
+}
+
+# Validates one colon-separated part of an IPv6 address and stores the number
+# of 16-bit groups it represents in _IPV6_GROUPS.
+_ipv6_validate_part() {
+    local part="$1"
+    local allow_ipv4="$2"
+    local group rest count is_v4
+
+    count=0
+    while [ -n "$part" ]; do
+        case "$part" in
+        *:*)
+            group="${part%%:*}"
+            rest="${part#*:}"
+            ;;
+        *)
+            group="$part"
+            rest=""
+            ;;
+        esac
+
+        [ -z "$group" ] && return 1
+
+        is_v4=0
+        case "$group" in
+        *.*) is_v4=1 ;;
+        esac
+
+        if [ "$allow_ipv4" -eq 1 ] && [ -z "$rest" ] && [ "$is_v4" -eq 1 ]; then
+            is_ipv4 "$group" || return 1
+            count=$((count + 2))
+        else
+            case "$group" in
+            *[!0-9A-Fa-f]*) return 1 ;;
+            esac
+            [ "${#group}" -le 4 ] || return 1
+            count=$((count + 1))
+        fi
+
+        part="$rest"
+    done
+
+    _IPV6_GROUPS=$count
+    return 0
+}
+
+# Check if string is a valid IPv6 literal (without brackets or zone identifier)
+is_ipv6() {
+    local ip="$1"
+    local has_compression left right left_groups right_groups
+
+    case "$ip" in
+    *:*) ;;
+    *) return 1 ;;
+    esac
+
+    # A pure literal: no brackets, no zone identifier, no whitespace
+    case "$ip" in
+    *'['* | *']'* | *'%'*) return 1 ;;
+    esac
+    case "$ip" in
+    *[[:space:]]*) return 1 ;;
+    esac
+
+    has_compression=0
+    case "$ip" in
+    *::*) has_compression=1 ;;
+    esac
+
+    # Only one "::" is allowed
+    case "$ip" in
+    *::*::*) return 1 ;;
+    esac
+
+    if [ "$has_compression" -eq 1 ]; then
+        left="${ip%%::*}"
+        right="${ip#*::}"
+        case "$left" in *:) return 1 ;; esac
+        case "$right" in :*) return 1 ;; esac
+    else
+        left="$ip"
+        right=""
+    fi
+
+    left_groups=0
+    right_groups=0
+
+    if [ -n "$left" ]; then
+        if [ "$has_compression" -eq 1 ]; then
+            _ipv6_validate_part "$left" 0 || return 1
+        else
+            _ipv6_validate_part "$left" 1 || return 1
+        fi
+        left_groups=$_IPV6_GROUPS
+    fi
+
+    if [ -n "$right" ]; then
+        _ipv6_validate_part "$right" 1 || return 1
+        right_groups=$_IPV6_GROUPS
+    fi
+
+    if [ "$has_compression" -eq 1 ]; then
+        # "::" must stand for at least one 16-bit group
+        [ $((left_groups + right_groups)) -le 7 ] || return 1
+        return 0
+    fi
+
+    [ $((left_groups + right_groups)) -eq 8 ] || return 1
+    return 0
+}
+
+# Check if string is a valid IPv6 CIDR
+is_ipv6_cidr() {
+    local value="$1"
+
+    case "$value" in
+    */*) ;;
+    *) return 1 ;;
+    esac
+
+    local address="${value%/*}"
+    local prefix="${value##*/}"
+
+    case "$prefix" in
+    '' | *[!0-9]*) return 1 ;;
+    esac
+
+    [ "$prefix" -ge 0 ] 2> /dev/null && [ "$prefix" -le 128 ] 2> /dev/null || return 1
+
+    is_ipv6 "$address"
+}
+
+# Check if string is an IPv4 or IPv6 literal
+is_ip_literal() {
+    is_ipv4 "$1" || is_ipv6 "$1"
+}
+
+# Check if string is an IPv4/IPv6 address or CIDR
+is_ip_or_cidr() {
+    is_ipv4 "$1" || is_ipv4_cidr "$1" || is_ipv6 "$1" || is_ipv6_cidr "$1"
+}
+
+# Check if string is an IPv6 address or IPv6 CIDR
+is_ipv6_ip_or_ipv6_cidr() {
+    is_ipv6 "$1" || is_ipv6_cidr "$1"
 }
 
 is_domain() {
@@ -154,26 +302,66 @@ url_get_userinfo() {
     echo "$url" | sed -n -e 's#^[^:/?]*://##' -e '/@/!d' -e 's/@.*//p'
 }
 
-# Extracts the host part from a URL
-url_get_host() {
+# Extracts the authority (userinfo excluded, path/query/fragment removed) from a URL
+url_get_authority() {
     local url="$1"
 
     url="${url#*://}"
-    url="${url#*@}"
     url="${url%%[/?#]*}"
+    # Drop userinfo; use the last '@' so credentials containing '@' do not split the host
+    url="${url##*@}"
 
-    echo "${url%%:*}"
+    echo "$url"
 }
 
-# Extracts the port number from a URL
+# Extracts the host part from a URL (IPv6 hosts are returned without brackets)
+url_get_host() {
+    local authority
+    authority="$(url_get_authority "$1")"
+
+    case "$authority" in
+    "["*)
+        # Bracketed IPv6: [addr] or [addr]:port
+        authority="${authority#[}"
+        echo "${authority%%]*}"
+        return
+        ;;
+    esac
+
+    # A bare IPv6 literal has several colons and no port
+    if [ "$(printf '%s' "$authority" | tr -cd ':' | wc -c | tr -d ' ')" -gt 1 ]; then
+        echo "$authority"
+    else
+        echo "${authority%%:*}"
+    fi
+}
+
+# Extracts the port number from a URL (empty string when absent)
 url_get_port() {
-    local url="$1"
+    local authority
+    authority="$(url_get_authority "$1")"
 
-    url="${url#*://}"
-    url="${url#*@}"
-    url="${url%%[/?#]*}"
+    case "$authority" in
+    "["*)
+        local rest
+        rest="${authority#*]}"
+        case "$rest" in
+        :*) echo "${rest#:}" ;;
+        *) echo "" ;;
+        esac
+        return
+        ;;
+    esac
 
-    [[ "$url" == *:* ]] && echo "${url#*:}" || echo ""
+    # A bare IPv6 literal has several colons and no port
+    if [ "$(printf '%s' "$authority" | tr -cd ':' | wc -c | tr -d ' ')" -gt 1 ]; then
+        echo ""
+    else
+        case "$authority" in
+        *:*) echo "${authority##*:}" ;;
+        *) echo "" ;;
+        esac
+    fi
 }
 
 # Extracts the path from a URL (without query or fragment; returns "/" if empty)
@@ -277,17 +465,32 @@ download_to_file() {
     local http_proxy_address="$3"
     local retries="${4:-3}"
     local wait="${5:-2}"
+    local attempt success
 
+    success=1
     for attempt in $(seq 1 "$retries"); do
         if [ -n "$http_proxy_address" ]; then
-            http_proxy="http://$http_proxy_address" https_proxy="http://$http_proxy_address" wget -O "$filepath" "$url" && break
+            if http_proxy="http://$http_proxy_address" https_proxy="http://$http_proxy_address" wget -O "$filepath" "$url"; then
+                success=0
+                break
+            fi
         else
-            wget -O "$filepath" "$url" && break
+            if wget -O "$filepath" "$url"; then
+                success=0
+                break
+            fi
         fi
 
         log "Attempt $attempt/$retries to download $url failed" "warn"
         sleep "$wait"
     done
+
+    if [ "$success" -ne 0 ]; then
+        log "Download $url failed after $retries attempts" "error"
+        return 1
+    fi
+
+    return 0
 }
 
 # Converts Windows-style line endings (CRLF) to Unix-style (LF)
@@ -314,6 +517,7 @@ convert_crlf_to_lf() {
 parse_domain_or_subnet_string_to_commas_string() {
     local string="$1"
     local type="$2"
+    local tmpfile result
 
     tmpfile=$(mktemp)
     printf "%s\n" "$string" | sed 's/\/\/.*//' | tr ', ' '\n' | grep -v '^$' > "$tmpfile"
@@ -337,7 +541,7 @@ parse_domain_or_subnet_file_to_comma_string() {
     local filepath="$1"
     local type="$2"
 
-    local result
+    local result=""
     while IFS= read -r line; do
         line=$(echo "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 
@@ -351,8 +555,8 @@ parse_domain_or_subnet_file_to_comma_string() {
             fi
             ;;
         subnets)
-            if ! is_ipv4 "$line" && ! is_ipv4_cidr "$line"; then
-                log "'$line' is not IPv4 or IPv4 CIDR" "debug"
+            if ! is_ip_or_cidr "$line"; then
+                log "'$line' is not an IP address or CIDR" "debug"
                 continue
             fi
             ;;
