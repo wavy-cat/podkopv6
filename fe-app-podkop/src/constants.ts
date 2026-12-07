@@ -67,13 +67,12 @@ export const UPDATE_INTERVAL_OPTIONS = {
 };
 
 export const DNS_SERVER_OPTIONS = {
-  '1.1.1.1': '1.1.1.1 (Cloudflare)',
-  '8.8.8.8': '8.8.8.8 (Google)',
-  '9.9.9.9': '9.9.9.9 (Quad9)',
-  'dns.adguard-dns.com': 'dns.adguard-dns.com (AdGuard Default)',
-  'unfiltered.adguard-dns.com':
-    'unfiltered.adguard-dns.com (AdGuard Unfiltered)',
-  'family.adguard-dns.com': 'family.adguard-dns.com (AdGuard Family)',
+  'one.one.one.one': 'Cloudflare',
+  'dns.google': 'Google Public DNS',
+  'dns.quad9.net': 'Quad9',
+  'dns.adguard-dns.com': 'AdGuard Default',
+  'unfiltered.adguard-dns.com': 'AdGuard Unfiltered',
+  'family.adguard-dns.com': 'AdGuard Family',
 };
 export const URLTEST_DOWNLOAD_URL_OPTIONS = {
   'https://speed.cloudflare.com/__down?bytes=65536':
@@ -88,12 +87,20 @@ export const URLTEST_DOWNLOAD_URL_OPTIONS = {
 export const BOOTSTRAP_DNS_SERVER_OPTIONS = {
   '77.88.8.8': '77.88.8.8 (Yandex DNS)',
   '77.88.8.1': '77.88.8.1 (Yandex DNS)',
-  '1.1.1.1': '1.1.1.1 (Cloudflare DNS)',
-  '1.0.0.1': '1.0.0.1 (Cloudflare DNS)',
-  '8.8.8.8': '8.8.8.8 (Google DNS)',
-  '8.8.4.4': '8.8.4.4 (Google DNS)',
-  '9.9.9.9': '9.9.9.9 (Quad9 DNS)',
-  '9.9.9.11': '9.9.9.11 (Quad9 DNS)',
+  '2a02:6b8::feed:0ff': '2a02:6b8::feed:0ff (Yandex DNS)',
+  '2a02:6b8:0:1::feed:0ff': '2a02:6b8:0:1::feed:0ff (Yandex DNS)',
+  '1.1.1.1': '1.1.1.1 (Cloudflare)',
+  '1.0.0.1': '1.0.0.1 (Cloudflare)',
+  '2606:4700:4700::1111': '2606:4700:4700::1111 (Cloudflare)',
+  '2606:4700:4700::1001': '2606:4700:4700::1001 (Cloudflare)',
+  '8.8.8.8': '8.8.8.8 (Google Public DNS)',
+  '8.8.4.4': '8.8.4.4 (Google Public DNS)',
+  '2001:4860:4860::8888': '2001:4860:4860::8888 (Google Public DNS)',
+  '2001:4860:4860::8844': '2001:4860:4860::8844 (Google Public DNS)',
+  '9.9.9.9': '9.9.9.9 (Quad9)',
+  '149.112.112.112': '149.112.112.112 (Quad9)',
+  '2620:fe::fe': '2620:fe::fe (Quad9)',
+  '2620:fe::9': '2620:fe::9 (Quad9)',
 };
 
 export const DIAGNOSTICS_UPDATE_INTERVAL = 10000; // 10 seconds
