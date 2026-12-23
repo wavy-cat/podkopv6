@@ -27,7 +27,7 @@ function createSettingsContent(section, singBoxFeatures = []) {
   Object.entries(main.DNS_SERVER_OPTIONS).forEach(([key, label]) => {
     o.value(key, _(label));
   });
-  o.default = "8.8.8.8";
+  o.default = "dns.google";
   o.rmempty = false;
   o.validate = function (section_id, value) {
     const validation = main.validateDNS(value);

@@ -874,7 +874,7 @@ sing_box_configure_dns() {
     log "Adding DNS Servers" "debug"
     local dns_type dns_server bootstrap_dns_server dns_domain_resolver dns_server_address
     config_get dns_type "settings" "dns_type" "doh"
-    config_get dns_server "settings" "dns_server" "1.1.1.1"
+    config_get dns_server "settings" "dns_server" "dns.google"
     config_get bootstrap_dns_server "settings" "bootstrap_dns_server" "77.88.8.8"
 
     dns_domain_resolver=""
